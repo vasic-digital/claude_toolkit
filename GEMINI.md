@@ -213,7 +213,7 @@ Claude hooks+MCP+CLAUDE.md block, kimi `[[hooks]]`+mcp.json, pi
 **Pipeline.** `detect_jev_records()` (claude-providers.sh; local llmctl
 gateway `127.0.0.1:8095` probed `/healthz`+`/v1/models`, LAN pins from
 `providers/jev.json`, OpenRouter/TypeSafe by keys-file var presence;
-priorities 10/20/30/40, `CMA_JEV_PREFER` overrides) →
+priorities TypeSafe 5, OpenRouter 8, local 10, LAN 20 - lower number wins, so the hosted sources come first; `CMA_JEV_PREFER` overrides) →
 `_cma_jev_write_endpoint_cache()` →
 `~/.local/share/claude-multi-account/providers/jev-endpoints.json` (ranked,
 non-secret, TTL `CMA_JEV_CACHE_TTL` 300 s) → `cma_jev_env()` in all six
@@ -232,18 +232,43 @@ suppresses the INACTIVE notice. Active launches also export
 `TYPESAFE_BASE_URL`/`TYPESAFE_API_KEY` (SDK convention) and the token knobs
 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50`, `MAX_THINKING_TOKENS=10000`.
 
+**Data sent (disclosure).** Three components send data to a decision endpoint. The gate hook
+(`jev-gate.sh`) sends the raw tool input of every gated call to a local/LAN endpoint
+(truncated head+tail to 12000 chars) and only a redacted allowlist skeleton to a hosted
+one (per hop); the opencode plugin does the same (first 12000 chars locally, skeleton
+for hosted); the MCP server (`jev_ask`, `jev_recommend_tier`) sends, whenever an agent calls it, the
+agent-composed `state` of `jev_ask` (first 12000 chars) with its question text and option labels, and
+the `task_description` of `jev_recommend_tier` (first 4000 chars) as they are to a local/LAN
+endpoint, and to a hosted one only the gate's allowlist skeleton (key names, length buckets, option count;
+never the text; a choice is asked over positional ids) per hop, refusing the hosted call when no skeleton
+can be built. Endpoints are
+tried in ranked order, hosted providers first (TypeSafe, then OpenRouter); in the
+gate and the MCP server each hop gets its own payload (raw for local, skeleton for hosted) when an earlier one fails.
+The raw input is not logged (sha256 prefix only). The only guaranteed way to send
+nothing is `JEV_GATE=off`, and it covers the gate and the opencode plugin only: the
+MCP server does not read `JEV_GATE`, so an agent's `jev_ask` still sends unless the
+jev MCP registration is removed (`jev-setup --uninstall`). `CMA_JEV_PREFER=jev-local`
+(then `claude-providers sync-jev`) only reorders: the local gateway is tried first,
+but when it fails the gate and the MCP server fall through to the hosted hops, so
+inputs can still leave the host. `JEV_CASCADE=off` stops that fall-through in the
+gate and the MCP server (the plugin never cascades) and keeps only the primary, which
+is cache[0] (the launcher overwrites `JEV_BASE_URL` with it) or the base baked into
+the MCP registration; it keeps inputs on the host only while that primary is local.
+Since hosted answers are shadow-only, `JEV_MODE=enforce` behaves as shadow while a
+hosted endpoint answers first. See docs/jev/Jev_User_Guide.md §6.
+
 **Honest limitations** (keep these in any doc you touch): OpenCode gate
 covers built-in tools only (upstream #2319/#5894); `@riposta/pi-jev` needs
 network at install and its env names beyond the SDK convention are
 unverified; shadow-first is mandatory; confidence is a calibration score,
 not an error probability; the gate is fail-open by design
 (`JEV_GATE_FAIL=closed` is opt-in and risky); `jev-stats` savings are
-documented estimates, not metered; TypeSafe hosted has a signup waitlist
-(OpenRouter ranks above it); `jev-architect` does not call Jev and is
+documented estimates, not metered; TypeSafe hosted is the first-choice endpoint
+(priority 5, OpenRouter 8 is its fallback; a hosted ANSWER never blocks, only the local risk floor and local answers can); `jev-architect` does not call Jev and is
 excluded; StartLux-Decision local weights are CC BY-NC-4.0.
 
-**Test conventions for the jev suites.** Nine suites
-(`scripts/tests/test_jev_*.sh`, 280 assertions) share the canonical stdlib
+**Test conventions for the jev suites.** 46 suites
+(`scripts/tests/test_jev_*.sh`; counts are printed by `run-all.sh`, not pinned here) share the canonical stdlib
 fixture `scripts/tests/fixtures/jev_server.py`, which speaks the verified
 systemone wire format (`GET /healthz`, `GET /v1/models`, `POST
 /v1/systemone` with a name→question MAP; choice/noul/score response shapes;
@@ -253,7 +278,7 @@ scripted answers; delay seam; port file). Determinism seams:
 `CMA_JEV_DISABLE`, `CMA_JEV_REFRESH_KICKED`, `JEV_STATE_DIR`,
 `CMA_JEV_FIXTURE_*` fixture controls. All suites run under `make_sandbox`;
 the fixture has no randomness, so assertion counts are identical across
-runs (280/0 in every recorded run — `qa-results/jev_decision_layer_20261006/`).
+runs of one revision (recorded counts of the original nine suites: `qa-results/jev_decision_layer_20261006/`).
 
 ## Test harness conventions
 

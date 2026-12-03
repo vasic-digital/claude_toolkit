@@ -88,8 +88,9 @@ assert_jq "$CACHE" '.ttl' "300" "ttl defaults to 300 (CMA_JEV_CACHE_TTL)"
 KEYS0="$(jq -c '.endpoints[0] | keys' "$CACHE")"
 assert_eq '["base_url","ca_file","key_var","model","priority","probed_at","provider_id","reason"]' "$KEYS0" \
   "endpoint object carries EXACTLY the fields cma_jev_env dereferences (+ca_file/priority/probed_at/reason)"
-assert_jq "$CACHE" '.endpoints[0].provider_id' "jev-local" "endpoints[0] is the local gateway (top rank)"
-assert_jq "$CACHE" '.endpoints[0].model' "jev-fixture-1" "endpoints[0].model (read by cma_jev_env as JEV_MODEL)"
+assert_jq "$CACHE" '.endpoints[0].provider_id' "jev-typesafe" "endpoints[0] is TypeSafe (top rank: cloud first)"
+assert_jq "$CACHE" '.endpoints[0].model' "jev-latest" "endpoints[0].model (read by cma_jev_env as JEV_MODEL)"
+assert_jq "$CACHE" '.endpoints[-1].provider_id' "jev-local" "local gateway ranks last (fallback when no cloud endpoint is usable)"
 # ttl override is recorded, not invented at read time
 sync_jev CMA_JEV_CACHE_TTL=123
 assert_jq "$CACHE" '.ttl' "123" "CMA_JEV_CACHE_TTL override lands in the cache"
@@ -158,6 +159,16 @@ sync_jev
 echo "--- cache (CASE E, everything gone) ---" >> "$PROOF"; cat "$CACHE" >> "$PROOF"
 assert_jq "$CACHE" '.endpoints | length' "0" "dead endpoints are evicted on the next sync-jev (auto-disappear)"
 assert_jq "$CACHE" '.version' "1" "the empty cache is still a well-formed v1 document"
+
+
+# ===========================================================================
+# CASE F — contract R: the writer keeps ONE entry per base_url (first ranked wins)
+# ===========================================================================
+it "CASE F: the writer's dedupe filter drops a later duplicate base_url (trailing slash ignored)"
+_dd="$(grep -o 'reduce \.\[\] as \$e (\[\]; if any(.*else \. + \[\$e\] end)' "$PROVIDERS_SH" | head -1)"
+assert_eq 1 "$([ -n "$_dd" ] && echo 1 || echo 0)" "dedupe filter present in _cma_jev_write_endpoint_cache"
+_out="$(printf '%s' '[{"provider_id":"a","base_url":"https://x/v1/"},{"provider_id":"b","base_url":"https://x/v1"},{"provider_id":"c","base_url":"https://y"}]' | jq -c "$_dd | map(.provider_id)" 2>/dev/null)"
+assert_eq '["a","c"]' "$_out" "first wins, later duplicate dropped, distinct kept"
 
 cma_proof_commit "$PROOF" "$PROOF_FINAL"
 summary

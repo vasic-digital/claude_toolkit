@@ -2324,11 +2324,12 @@ detect_llmctl_records() {
 # `"alias": null` field on every record is the explicit marker of that.
 #
 # Endpoint selection priority (lower wins; CMA_JEV_PREFER overrides):
-#   local llmctl decide gateway (10) > LAN pinned (20) > OpenRouter (30)
-#   > TypeSafe hosted (40)
-# Rationale: local is free + lowest latency; LAN pinned is user-declared
-# trust; OpenRouter is the no-waitlist hosted path; TypeSafe 1P has a signup
-# waitlist. Pins: providers/jev.json (override in tests via CMA_JEV_PINS_FILE,
+#   TypeSafe hosted (5) > OpenRouter (8) > local llmctl decide gateway (10)
+#   > LAN pinned (20)
+# Rationale (operator order 2026-12-01): cloud decision models come first
+# (TypeSafe is the primary Jev provider, OpenRouter the second hosted path);
+# local llmctl decision models are used when no cloud endpoint is available,
+# because their capacity depends on the host's live load. Pins: providers/jev.json (override in tests via CMA_JEV_PINS_FILE,
 # same pattern as CMA_LLMCTL_PINS_FILE). Probe timeout CMA_JEV_HTTP_TIMEOUT
 # (default 2 — the launch-adjacent path needs faster than llmctl's 3).
 #
@@ -2452,8 +2453,8 @@ detect_jev_records() {
     [[ "$_h_ctx" =~ ^[0-9]+$ ]] || _h_ctx=64000
     [[ -n "$_h_keyvar" && -n "$_h_base" ]] || continue
     _cma_jev_has_key "$_h_keyvar" || continue
-    if [[ "$_hs" == "openrouter" ]]; then _h_pid="jev-openrouter"; _h_prio=30
-    else _h_pid="jev-typesafe"; _h_prio=40; fi
+    if [[ "$_hs" == "openrouter" ]]; then _h_pid="jev-openrouter"; _h_prio=8
+    else _h_pid="jev-typesafe"; _h_prio=5; fi
     local _h_status="resolved" _h_reason="\$$_h_keyvar present in keys file (endpoint not probed; set CMA_JEV_LIVE=1 to probe)"
     if [[ "${CMA_JEV_LIVE:-0}" == "1" ]]; then
       local _h_secret _h_probe_rc=0 _h_body
@@ -2587,9 +2588,13 @@ detect_jev_records() {
             _loop=0; [[ "$_hc" == "loopback" ]] && _loop=1
             _uh="$(_cma_jev_url_host "$_thost")"
             _cas=()
-            for _c in "${CMA_JEV_CA_FILE:-}" "${SSL_CERT_FILE:-}" \
-                      "${LLMCTL_HOME:+$LLMCTL_HOME/cert/ca/ca.crt}"; do
-              [[ -n "$_c" && -f "$_c" ]] && _cas+=("$_c")
+            # llmctl's CA lives at ${LLMCTL_HOME:-$HOME/llmctl}/cert/ca/ca.crt. One candidate for it (no repeat when LLMCTL_HOME is
+            # set) and none at all when neither LLMCTL_HOME nor HOME is set (that would probe the root-level /llmctl/...).
+            _llhome="${LLMCTL_HOME:-}"; [[ -z "$_llhome" && -n "${HOME:-}" ]] && _llhome="$HOME/llmctl"
+            for _c in "${CMA_JEV_CA_FILE:-}" "${SSL_CERT_FILE:-}" "${_llhome:+$_llhome/cert/ca/ca.crt}"; do
+              [[ -n "$_c" && -f "$_c" ]] || continue
+              case " ${_cas[*]-} " in *" $_c "*) continue ;; esac
+              _cas+=("$_c")
             done
             _cas+=("")   # last candidate: the system trust store
             _base=""; _auth=0; _hz=""; _body=""; _okca=""; _certrc=0; _tlsrc=0
@@ -2632,7 +2637,7 @@ detect_jev_records() {
                 esac
                 _base="https://${_uh}:${_tport}"; _auth=1
               elif (( _certrc != 0 )); then
-                printf 'TLS certificate of https://%s:%s is not trusted (curl rc %s) - set CMA_JEV_CA_FILE to the llmctl CA ($LLMCTL_HOME/cert/ca/ca.crt); not registered\n' \
+                printf 'TLS certificate of https://%s:%s is not trusted (curl rc %s) - set CMA_JEV_CA_FILE to the llmctl CA (${LLMCTL_HOME:-$HOME/llmctl}/cert/ca/ca.crt, i.e. $LLMCTL_HOME when set, else $HOME/llmctl); not registered\n' \
                   "$_uh" "$_tport" "$_certrc" > "$_note"
                 exit 0
               elif (( _tlsrc == 35 && ! _loop )); then
@@ -2853,6 +2858,9 @@ _cma_jev_write_endpoint_cache() {
          # silently destroy the ranked order (prefer-first, then priority).
          # Duplicates are impossible by construction (the two halves are
          # disjoint and resolve_records already dedupes by provider_id).
+         # J-09b contract R: ONE entry per base_url (trailing slashes ignored); the FIRST in ranked order wins, a later
+         # duplicate is dropped here so a reader can never meet two entries for one endpoint.
+         | reduce .[] as $e ([]; if any(.[]; (.base_url | rtrimstr("/")) == ($e.base_url | rtrimstr("/"))) then . else . + [$e] end)
          | map({provider_id, base_url, model: .strong_model, key_var, ca_file: (.ca_file // ""),
                 priority, probed_at: $now, reason}))}' > "$tmp" 2>/dev/null; then
     command mv -f "$tmp" "$cache"

@@ -20,15 +20,27 @@ globalThis.fetch = async (url, init) => {
   const h = (init && init.headers) || {};
   const a = h.Authorization || h.authorization || null;
   const dummy = process.env.JEV_TEST_DUMMY || "";
+  // JEV_TEST_KEYMAP ({"label":"dummy value"}) lets a table test learn WHICH dummy key was sent without printing a value.
+  let label = null;
+  try { for (const [k, v] of Object.entries(JSON.parse(process.env.JEV_TEST_KEYMAP || "{}"))) if (a && v && String(a).includes(v)) { label = k; break; } } catch { /* none */ }
+  let model = null, state_len = null, keys = null;
+  try { const b = JSON.parse(init.body); model = b.model; state_len = String(b.state).length; keys = Object.keys(b); } catch { /* none */ }
   calls.push({ url: String(url), auth: a ? "present" : null,
     auth_is_dummy: !!(a && dummy && String(a).includes(dummy)),
+    auth_label: label, model, state_len, body_keys: keys, state: process.env.JEV_TEST_CAPTURE_STATE ? (JSON.parse(init.body).state) : undefined,
     redirect: (init && init.redirect) || null });
-  return { json: async () => ({ answers: { gate: { choice: process.env.JEV_TEST_CHOICE || "allow" }, risky: { noul: 0 } } }) };
+  // JEV_TEST_STATUS (default 200) and JEV_TEST_BODY (raw JSON text) let a test drive non-2xx and malformed answers.
+  const status = Number(process.env.JEV_TEST_STATUS || 200);
+  const body = process.env.JEV_TEST_BODY !== undefined ? JSON.parse(process.env.JEV_TEST_BODY)
+    : { answers: { gate: { choice: process.env.JEV_TEST_CHOICE || "allow" }, risky: { noul: 0 } } };
+  return { ok: status >= 200 && status <= 299, status, json: async () => body };
 };
 
 const hooks = await JevGate({ client: null });
 let blocked = false;
-try { await hooks["tool.execute.before"]({ tool: "bash" }, { args: { command: "ls" } }); }
+// JEV_TEST_ARGS (JSON object) / JEV_TEST_TOOL override the default tool call; JEV_TEST_CAPTURE_STATE=1 records the state text sent.
+const testArgs = process.env.JEV_TEST_ARGS !== undefined ? JSON.parse(process.env.JEV_TEST_ARGS) : { command: "ls" };
+try { await hooks["tool.execute.before"]({ tool: process.env.JEV_TEST_TOOL || "bash" }, { args: testArgs }); }
 catch { blocked = true; }   // the plugin blocks by throwing (enforce + deny)
 
 const exploitFile = process.env.JEV_TEST_EXPLOIT_FILE || "";

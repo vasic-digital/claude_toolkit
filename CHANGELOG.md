@@ -2,6 +2,143 @@
 
 All notable changes to the Claude multi-account toolkit.
 
+## Unreleased (J-09b T2: MCP hosted payload is the skeleton)
+
+Evidence class: GATE-LOGIC (the real `jev_mcp.py` is imported, only the network call `_open` is replaced by a recorder; fabricated
+keys and canary secrets); no live endpoint was exercised.
+
+### Changed
+
+- `jev_mcp.py`: a HOSTED endpoint (any non-loopback / RFC1918 / link-local / `*.local` / `*.lan` host) now receives only the
+  gate's allowlist skeleton for `jev_ask` (state, question text and option labels) and `jev_recommend_tier` (task description;
+  the `risk_hint` only when it is a plain lowercase word), per hop. The MCP extracts and runs the gate's own `_SKEL_PY` (one
+  redaction). A choice is asked over positional ids and the answer is mapped back locally. When no skeleton can be built the
+  hosted call is refused (`skeleton_unavailable`, no request, no cooldown) and the cascade moves on; local/LAN endpoints keep the
+  full payload. `_post_systemone_one` also refuses a non-local base whose state is not a skeleton (defense in depth).
+- Tests: `test_jev_skeleton_parity.sh` covers the MCP path (canary absent from every hosted body, present for local, gate ==
+  MCP skeleton, no-skeleton refusal, per-hop cascade); mutants `T2_*` in `fixtures/jev_mutants_r3.py`.
+
+## Unreleased (J-09b: one shared resolution contract, review round 1)
+
+Evidence class: GATE-LOGIC (stub curl, Python transport fake, node fetch mock, fabricated keys); no live endpoint was
+exercised.
+
+### Changed
+
+- ONE resolution contract R in `jev-gate.sh`, `jev_mcp.py` and `opencode-jev-plugin.js` (table-tested against all three by
+  `test_jev_resolution_table.sh`): valid cache entries are objects with a string `base_url` starting `http(s)://` (scheme
+  case-insensitive); `priority` is a number else 999 with a stable sort; `provider_id` is a non-empty string else
+  `unknown`; the FIRST matching entry is the primary's entry (a later duplicate `base_url` is skipped, never a hop).
+- The matched entry's `key_var` always wins over `JEV_KEY_VAR`; `JEV_KEY_VAR` applies only to an unmatched primary.
+- The launcher pair (`JEV_KEY_VAR`, `JEV_MODEL`, `JEV_CA_FILE`, `CMA_JEV_ENDPOINT_ID`) is dropped whole when it is
+  foreign: the id names another cache entry, or (no entry matches) names a minted hosted id (`jev-typesafe`,
+  `jev-openrouter`) whose shipped origin is not the primary's origin.
+- Hosted endpoints receive only the allowlist skeleton of the tool input (gate, plugin); local endpoints receive the raw
+  head+tail input (12000 chars). MCP `jev_ask` state (12000) and `jev_recommend_tier` text (4000) were first sent as given;
+  closed by the "J-09b T2" entry below.
+- A yes/no `risky` answer with a non-numeric, boolean or out-of-range `probabilities.yes` is `endpoint_error` (null = absent)
+  in all three components. An empty `JEV_MODEL` means `jev-latest` in the MCP server too.
+- Docs: removed the false "No redaction is applied" / "untruncated" claims; `test_jev_docs_consistency.sh` guards them.
+
+### Open follow-ups
+
+- Uppercase `HTTPS://` scheme: the gate sends a keyless request, the MCP server and plugin send none (no key is released in
+  any of them).
+- `claude-providers.sh` cache writer does not yet reject a duplicate `base_url` (the readers define R, so a duplicate is
+  harmless). (The MCP raw-state-to-hosted follow-up is closed by "J-09b T2".)
+
+## Unreleased (Jev hotfix, review round 5)
+
+Evidence class: GATE-LOGIC (stub curl, Python transport fake, node fetch mock, fabricated keys); no live endpoint was
+exercised.
+
+### Changed
+
+- One key rule in the gate, the MCP server and the opencode plugin: the endpoint-cache entry whose `base_url` matches the
+  primary base (trailing slashes ignored) supplies the key variable, model, CA file and endpoint id. `JEV_KEY_VAR` and
+  `CMA_JEV_ENDPOINT_ID` from the launcher are ignored when `CMA_JEV_ENDPOINT_ID` names a different cache entry (the
+  launcher exported cache[0] while the consumer runs on another base, for example an MCP registration baked earlier). An
+  operator `JEV_KEY_VAR` without a launcher id applies only to a primary with no matching entry (J-09b: the matched
+  entry's `key_var` always wins). The rule does not depend on whether the agent passes its environment to the MCP server.
+- Ambient `JEV_CA_FILE` / `JEV_MODEL` no longer leak into cascade hops or into a primary that has a matching cache entry
+  (gate and MCP, including `jev_models`). They apply only to a primary without a matching entry; the CA only when that
+  primary is local.
+- Gate: an answer whose `risky` is missing or is not a number in [0,1] or yes/no is `endpoint_error`.
+- opencode plugin: no `TYPESAFE_API_KEY` default (an endpoint without a resolvable key is `no_key`, no request); a non-2xx
+  answer (402 `out_of_credits`, 429, 401/403, 5xx), a body that is not JSON, an invalid `gate` choice or an invalid
+  `risky` takes the no-answer path of the decision table (enforce + `JEV_GATE_FAIL=closed` denies), never `allow`.
+- `jev-setup --check` reports a claude / kimi / opencode registration whose baked `JEV_BASE_URL` differs from the current
+  endpoint cache[0].
+- Docs (User Guide §6, FAQ, CLAUDE/AGENTS/GEMINI/QWEN): the disclosure names the three senders (gate, opencode plugin,
+  MCP server on `jev_ask`); only `JEV_GATE=off` sends nothing, and it does not cover the MCP server; `CMA_JEV_PREFER`
+  only reorders and `JEV_CASCADE=off` keeps cache[0], so neither keeps inputs on the host by itself. FAQ failover status
+  now matches the Guide. At that time the payload was unchanged; J-09b later shipped the hosted allowlist skeleton (see above).
+- Tests: `test_jev_r5.sh`; mutants extended (`test_jev_mutants_r3.sh`); C4 in `test_jev_key_origin_class.sh` has a
+  positive assertion.
+
+## Unreleased (Jev hotfix, review round 4)
+
+Evidence class: GATE-LOGIC (stub curl / python transport fake, fabricated keys); no live endpoint was exercised.
+
+### Changed
+
+- Primary key resolution (`jev-gate.sh`, `jev_mcp.py`): the primary hop takes its key variable, model and CA file from the
+  endpoint-cache entry whose `base_url` matches it (not from the first cache entry and not from a guessed `TYPESAFE_API_KEY`
+  default). An explicit `JEV_KEY_VAR` still wins. A primary with no matching entry gets the key variable of the shipped
+  hosted pin for the same https origin, else none (then `no_key`, no request).
+- A 2xx answer that is not JSON or carries no valid answer is `endpoint_error` (gate: no `gate` choice of allow/ask/deny;
+  MCP: a typed question without a valid choice/noul/score answer). The cascade continues, no cooldown is set or cleared,
+  and when no hop answers the no-answer row of the decision table applies; it is never read as `allow`.
+- A passthrough under `JEV_MODE=enforce` is logged `enforced: false`; only a non-pass outcome is logged as enforced.
+- The per-endpoint `fails` counter restarts when the failure reason or the key fingerprint changes (gate and MCP).
+- MCP `JEV_CASCADE=off` (primary only) is now covered by a test and a mutant (R8).
+- `jev-setup.sh`: the unused key read in `_jev_endpoint_env` is removed; registrations read the base URL only.
+- The no-answer log row names the last hop tried in its `endpoint` field and its reason text.
+- Docs: the User Guide (section 6), FAQ and the Jev blocks of CLAUDE.md, AGENTS.md, QWEN.md and GEMINI.md now state what the
+  gate sends (the raw tool input, truncated head+tail to 12000 chars, no redaction), to whom (hosted providers first, by
+  rank), that it is not logged, which switches limit it (`CMA_JEV_PREFER=jev-local`, `JEV_BASE_URL` + `JEV_CASCADE=off`,
+  `JEV_GATE=off`; corrected in review round 5, see below: only `JEV_GATE=off` sends nothing, and only for the gate and
+  the opencode plugin), and that enforce behaves as shadow while a hosted endpoint answers. The User Guide marks J-02/J-03 as
+  landed in the working tree, documents that `JEV_GATE=off` writes `gate-off.log`, and lists `JEV_CASCADE` and
+  `CMA_JEV_PREFER`. The payload itself is unchanged (redaction is a pending operator decision).
+
+### Added
+
+- Tests: `test_jev_r4.sh` (F-A primary key/model/CA, F-B malformed 2xx in gate and MCP, enforced flag, MCP cascade off,
+  fails-counter restart and a hostile `fails` value with the same reason and key fingerprint, which keeps mutant N11 killed now that the restart masks its old path; jev-setup key read). `test_jev_mutants_r3.sh` now maps 36 mutants, including 10 new ones killed by
+  `jev_r4` (R8 MCP cascade-off, F-A, F-B, m2, m5).
+
+## Unreleased (Jev hotfix, review round 3, structural round)
+
+Evidence class: GATE-LOGIC (stub curl / recorder transport); no live endpoint was exercised.
+
+### Changed
+
+- `jev-gate.sh`: ONE decision table (mode x floor x answer source x answer x `JEV_GATE_FAIL`) replaces the scattered mode clamps.
+  A hosted answer is logged as shadow and never blocks; failing to get any answer is not a hosted answer (fail-closed denies,
+  fail-open passes, the risk floor still asks); the result no longer depends on cascade order. The decision log now records the
+  mode actually applied (`mode` was always the configured mode before).
+- Key resolution unified into ONE resolver per language (`jev-gate.sh`, `jev_mcp.py`): plain http resolves nothing and sends no
+  bearer; a key value goes to at most one origin; `JEV_API_KEY` is confined to the primary; the keys-file subshell unsets the
+  variable first so the mirrored exported value cannot answer; the `local` placeholder is absent; `seen` (sha256 of the key
+  per origin, never the value) is written only immediately before a request that is really sent over https; a probe-mode
+  resolution for a cooled-down hop and a hop skipped by the time budget record nothing. The MCP no longer prints a doubled `no_key: no_key:` prefix and its endpoint-health file self-heals from
+  hostile content.
+- Calibration samples are a structural skeleton (allowlist: binaries, known subcommands, flag names; typed placeholders for
+  everything else; input capped at 4096) and are written detached AFTER the decision. `jev-calibrate.sh` reads the same fields;
+  `state_text` is now a multi-line skeleton. Without python3 only the tool name and a length bucket are stored.
+- `JEV_GATE_TIMEOUT` is clamped to (`JEV_GATE_HOOK_TIMEOUT` - 0.2) / 2 (2.4 s for the 5 s default).
+- `jev-setup`: Claude/Kimi/OpenCode MCP registrations carry base URLs only (no `TYPESAFE_API_KEY` / `JEV_API_KEY` values);
+  `--check` flags a registration that still bakes a key and a re-run replaces it. UNCONFIRMED: whether any client needs the key
+  in the registration env.
+- Docs: priorities are TypeSafe 5, OpenRouter 8, local 10, LAN 20 (lower number first, `CMA_JEV_PREFER` overrides); the old
+  10/20/30/40 and "OpenRouter ranks above TypeSafe" text is corrected in CLAUDE.md, AGENTS.md, QWEN.md, GEMINI.md.
+
+### Added
+
+- Tests: `test_jev_gate_r3_table.sh`, `test_jev_keys_r3.sh`, `test_jev_gate_r3_skeleton.sh`, `test_jev_proof_r3.sh`,
+  `test_jev_setup_nokeys_r3.sh`, `test_jev_mutants_r3.sh` (mutants of rounds 1-3 killed in a mktemp copy).
+
 ## v1.34.0 (2026-10-28)
 
 Minor release: a new `claude-sync-plugins` feature plus the Jev MCP framing fix

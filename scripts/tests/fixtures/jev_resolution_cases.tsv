@@ -1,0 +1,37 @@
+# name<TAB>cache<TAB>base<TAB>env (space separated, - none; @CAF/@AMB are CA paths)<TAB>expect id|key|model|ca|origin (HOST = base without scheme; - = not observable)
+matched_plain	TL	https://127.0.0.1:8095	-	jev-local|LL|local-model|CAF|base
+matched_consistent_pair	TL	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=jev-local JEV_KEY_VAR=LLMCTL_API_KEY	jev-local|LL|local-model|CAF|base
+matched_foreign_entry_pair	TL	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_KEY_VAR=TYPESAFE_API_KEY	jev-local|LL|local-model|CAF|base
+matched_free_label_pair	TL	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=my-label JEV_KEY_VAR=OTHER_KEY	jev-local|LL|local-model|CAF|base
+matched_free_label_all_attrs	TL	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=my-label JEV_KEY_VAR=OTHER_KEY JEV_MODEL=amb-model JEV_CA_FILE=@AMB	jev-local|LL|local-model|CAF|base
+matched_operator_kvar_no_id	TL	https://127.0.0.1:8095	JEV_KEY_VAR=OTHER_KEY	jev-local|LL|local-model|CAF|base
+matched_pair_names_entry_other_kvar	TL	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=jev-local JEV_KEY_VAR=OTHER_KEY	jev-local|LL|local-model|CAF|base
+matched_ambient_model_ca_never	TL	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=jev-local JEV_MODEL=amb-model JEV_CA_FILE=@AMB	jev-local|LL|local-model|CAF|base
+matched_empty_model_ca	EMPTY	https://127.0.0.1:8095	JEV_MODEL=amb-model JEV_CA_FILE=@AMB	jev-local|LL|jev-latest|sys|base
+unmatched_free_label_all_attrs	TL	https://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=my-label JEV_KEY_VAR=OTHER_KEY JEV_MODEL=amb-model JEV_CA_FILE=@AMB	my-label|OP|amb-model|AMB|base
+unmatched_foreign_entry_pair_dropped_together	TL	https://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_KEY_VAR=TYPESAFE_API_KEY JEV_MODEL=amb-model JEV_CA_FILE=@AMB	HOST|none|-|-|none
+unmatched_foreign_entry_pair_ambient_only_model	TL	https://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_MODEL=amb-model JEV_CA_FILE=@AMB	HOST|none|-|-|none
+unmatched_operator_all_attrs_no_id	TL	https://127.0.0.1:9	JEV_KEY_VAR=OTHER_KEY JEV_MODEL=amb-model JEV_CA_FILE=@AMB	HOST|OP|amb-model|AMB|base
+unmatched_no_kvar_no_pin	TL	https://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=my-label	my-label|none|-|-|none
+unmatched_hosted_pin_ambient_ca_never	LOCALONLY	https://api.typesafe.ai	JEV_MODEL=amb-model JEV_CA_FILE=@AMB	HOST|TS|amb-model|sys|base
+unmatched_hosted_foreign_pair	LOCALONLY	https://api.typesafe.ai	CMA_JEV_ENDPOINT_ID=jev-local JEV_KEY_VAR=OTHER_KEY JEV_MODEL=amb-model JEV_CA_FILE=@AMB	HOST|TS|jev-latest|sys|base
+matched_hosted_entry_wins	TL	https://api.typesafe.ai	JEV_MODEL=amb-model	jev-typesafe|TS|jev-latest|sys|base
+matched_slashes	TL	https://127.0.0.1:8095//	CMA_JEV_ENDPOINT_ID=my-label JEV_KEY_VAR=OTHER_KEY	jev-local|LL|local-model|CAF|base
+http_unmatched_foreign_model_dropped	TL	http://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_KEY_VAR=OTHER_KEY JEV_MODEL=amb-model JEV_CA_FILE=@AMB	HOST|none|jev-latest|~|base
+http_unmatched_free_label_model_kept	TL	http://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=my-label JEV_KEY_VAR=OTHER_KEY JEV_MODEL=amb-model	my-label|none|amb-model|~|base
+http_unmatched_ambient_model	TL	http://127.0.0.1:9	JEV_MODEL=amb-model	HOST|none|amb-model|~|base
+http_matched_free_label_model_entry	TL	http://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_MODEL=amb-model	HOST|none|jev-latest|~|base
+# --- J-09b review round 1 (F1 duplicate base_url, F2 stale hosted id, F3 malformed / absent cache, empty model, JEV_API_KEY override) ---
+dup_priority_first	DUPSORT	https://127.0.0.1:8095	-	jev-dup-a|OP|m-a|sys|base
+dup_file_order_tiebreak	DUPTIE	https://127.0.0.1:8095	-	jev-dup-b|LL|m-b|sys|base
+dup_pair_names_second_is_foreign	DUPSORT	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=jev-dup-b JEV_KEY_VAR=LLMCTL_API_KEY JEV_MODEL=amb-model	jev-dup-a|OP|m-a|sys|base
+dup_pair_names_first_honoured	DUPSORT	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=jev-dup-a JEV_KEY_VAR=OTHER_KEY	jev-dup-a|OP|m-a|sys|base
+malformed_entries_skipped_valid_one_used	MALFORMED	https://127.0.0.1:8095	-	unknown|LL|jev-latest|sys|base
+upper_scheme_entry_is_valid	UPPER	HTTPS://127.0.0.1:8095	-	jev-up|none|~|~|~
+stale_hosted_id_cache_lacks_it	LOCALONLY	https://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_KEY_VAR=TYPESAFE_API_KEY	HOST|none|-|-|none
+stale_hosted_id_unmatched_loopback_8095	NOEPS	https://127.0.0.1:8095	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_KEY_VAR=TYPESAFE_API_KEY	HOST|none|-|-|none
+hosted_id_for_its_own_origin_honoured	LOCALONLY	https://api.typesafe.ai	CMA_JEV_ENDPOINT_ID=jev-typesafe JEV_KEY_VAR=TYPESAFE_API_KEY	jev-typesafe|TS|jev-latest|sys|base
+nofile_free_label_honoured	NOFILE	https://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=my-label JEV_KEY_VAR=OTHER_KEY	my-label|OP|jev-latest|sys|base
+noeps_free_label_honoured	NOEPS	https://127.0.0.1:9	CMA_JEV_ENDPOINT_ID=my-label JEV_KEY_VAR=OTHER_KEY	my-label|OP|jev-latest|sys|base
+empty_jev_model_is_default	NOFILE	https://127.0.0.1:9	JEV_KEY_VAR=OTHER_KEY JEV_MODEL=	HOST|OP|jev-latest|sys|base
+api_key_override_primary_matched	TL	https://127.0.0.1:8095	JEV_API_KEY=@KEYO	jev-local|OP|local-model|CAF|base

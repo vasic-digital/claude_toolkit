@@ -20,7 +20,7 @@
 #      classification=decision, alias=null, real probed model id, priority 10
 #   C. hosted key vars present, no gateway            -> jev-typesafe +
 #      jev-openrouter records from key-var PRESENCE alone (no network)
-#   D. full set -> sync-jev ranks local > openrouter > typesafe in
+#   D. full set -> sync-jev ranks typesafe > openrouter > local in
 #      jev-endpoints.json; CMA_JEV_PREFER reorders
 #   E. fixture down -> jev-local record absent (auto-disappear, like llmctl)
 #   F. slow fixture (CMA_JEV_FIXTURE_DELAY) + 1s CMA_JEV_HTTP_TIMEOUT ->
@@ -137,11 +137,11 @@ TS_REC="$(jq -c '[.[] | select(.provider_id=="jev-typesafe")] | .[0]' <<<"$DET_C
 OR_REC="$(jq -c '[.[] | select(.provider_id=="jev-openrouter")] | .[0]' <<<"$DET_C")"
 assert_eq "https://api.typesafe.ai" "$(jq -r '.base_url' <<<"$TS_REC")" "typesafe base_url from pins"
 assert_eq "jev-latest" "$(jq -r '.strong_model' <<<"$TS_REC")" "typesafe default model = jev-latest"
-assert_eq "40" "$(jq -r '.priority' <<<"$TS_REC")" "typesafe priority = 40 (last by default)"
+assert_eq "5" "$(jq -r '.priority' <<<"$TS_REC")" "typesafe priority = 5 (primary hosted Jev provider; cloud outranks local)"
 assert_eq "TYPESAFE_API_KEY" "$(jq -r '.key_var' <<<"$TS_REC")" "typesafe record carries the key var NAME only"
 assert_eq "https://openrouter.ai/api" "$(jq -r '.base_url' <<<"$OR_REC")" "openrouter base_url from pins"
 assert_eq "typesafe/jev-1.13" "$(jq -r '.strong_model' <<<"$OR_REC")" "openrouter default model = typesafe/jev-1.13"
-assert_eq "30" "$(jq -r '.priority' <<<"$OR_REC")" "openrouter priority = 30"
+assert_eq "8" "$(jq -r '.priority' <<<"$OR_REC")" "openrouter priority = 8 (second hosted; below TypeSafe, above local 10)"
 # Presence-only means presence-only: a declared-but-EMPTY key must not emit.
 printf 'export EMPTY_JEV_KEY=\n' >> "$KEYS"
 DET_C2="$(CMA_JEV_PINS_FILE=<(jq '.local_gateway.port=1 | .hosted.typesafe.key_var="EMPTY_JEV_KEY" | .hosted.openrouter.enabled=false' "$PINS") detect)"
@@ -149,10 +149,10 @@ assert_eq "0" "$(jq '[.[] | select(.provider_id=="jev-typesafe")] | length' <<<"
   "declared-but-empty key var emits NO record (same rule as every other provider)"
 
 # ===========================================================================
-# CASE D — full set -> sync-jev ranks local > openrouter > typesafe in the
+# CASE D — full set -> sync-jev ranks typesafe > openrouter > local in the
 # endpoint cache; CMA_JEV_PREFER reorders.
 # ===========================================================================
-it "CASE D: sync-jev writes the ranked endpoint cache (local > openrouter > typesafe)"
+it "CASE D: sync-jev writes the ranked endpoint cache (typesafe > openrouter > local)"
 cat > "$KEYS" <<'SH'
 export TYPESAFE_API_KEY="dummy-ts-secret"
 export OPENROUTER_API_KEY="dummy-or-secret"
@@ -163,13 +163,13 @@ bash "$PROVIDERS_SH" sync-jev --quiet >/dev/null 2>&1
 assert_file "$CACHE" "sync-jev writes jev-endpoints.json"
 ORDER_D="$(jq -r '.endpoints[].provider_id' "$CACHE" | paste -sd, -)"
 echo "--- endpoint cache (CASE D) ---" >> "$PROOF"; cat "$CACHE" >> "$PROOF"
-assert_eq "jev-local,jev-openrouter,jev-typesafe" "$ORDER_D" "default ranking: local > openrouter > typesafe"
+assert_eq "jev-typesafe,jev-openrouter,jev-local" "$ORDER_D" "default ranking: typesafe > openrouter > local (cloud first, local fallback)"
 
 it "CASE D2: CMA_JEV_PREFER promotes the listed ids to the front, in listed order"
-CMA_JEV_PREFER="jev-typesafe,jev-openrouter" bash "$PROVIDERS_SH" sync-jev --quiet >/dev/null 2>&1
+CMA_JEV_PREFER="jev-local,jev-openrouter" bash "$PROVIDERS_SH" sync-jev --quiet >/dev/null 2>&1
 ORDER_D2="$(jq -r '.endpoints[].provider_id' "$CACHE" | paste -sd, -)"
-echo "--- endpoint cache (CASE D2, CMA_JEV_PREFER=jev-typesafe,jev-openrouter) ---" >> "$PROOF"; cat "$CACHE" >> "$PROOF"
-assert_eq "jev-typesafe,jev-openrouter,jev-local" "$ORDER_D2" "CMA_JEV_PREFER reorders exactly as listed"
+echo "--- endpoint cache (CASE D2, CMA_JEV_PREFER=jev-local,jev-openrouter) ---" >> "$PROOF"; cat "$CACHE" >> "$PROOF"
+assert_eq "jev-local,jev-openrouter,jev-typesafe" "$ORDER_D2" "CMA_JEV_PREFER reorders exactly as listed"
 
 # ===========================================================================
 # CASE E — fixture down -> jev-local disappears (auto-disappear, llmctl rule)

@@ -1,0 +1,58 @@
+mysql -uroot -pQx7mysqlSec db	Qx7mysqlSec
+mysqldump -uroot -pQx7dumpSec db	Qx7dumpSec
+curl -ualice:Qx7curlNoSp http://x	Qx7curlNoSp
+curl --user alice:Qx7curlLong http://x	Qx7curlLong
+git clone https://bob:Qx7p@ssword@host/repo	ssword
+git clone https://bob:Qx7urlpass@host/repo	Qx7urlpass
+export DB_PASS="Qx7 spaced secret"	spaced secret
+export DB_PASS='Qx7sq'	Qx7sq
+DB_PASS=Qx7bare ./run	Qx7bare
+echo '{"password":"Qx7esc\"aped"}'	aped
+echo '{"password": "Qx7jsonsp"}'	Qx7jsonsp
+curl -H 'Authorization: Basic Qx7basicAAAA=' x	Qx7basicAAAA
+curl -H "Authorization: Bearer Qx7bearerTok" x	Qx7bearerTok
+export AWS_ACCESS_KEY_ID=AKIAQX7ABCDEFGHIJKLM	AKIAQX7ABCDEFGHIJKLM
+aws configure set aws_secret_access_key Qx7wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEK	Qx7wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEK
+printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nQx7b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQx7tailshort\n-----END OPENSSH PRIVATE KEY-----' > k	Qx7tailshort
+echo Qx7YmFzZTY0YmxvYnNlY3JldA== | base64 -d	Qx7YmFzZTY0YmxvYnNlY3JldA
+curl --header 'X-Api-Key: Qx7xapikey' x	Qx7xapikey
+curl -H 'X-API-KEY:Qx7nospace' x	Qx7nospace
+export MY_SECRET="Qx7quotedsecret"	Qx7quotedsecret
+sshpass -p Qx7sshpass ssh host	Qx7sshpass
+docker login -u bob -p Qx7docker reg	Qx7docker
+echo Qx7docker2 | docker login --password-stdin	Qx7docker2
+curl -b 'sessionid=Qx7cookieval' x	Qx7cookieval
+curl -H 'Cookie: sid=Qx7cookie2' x	Qx7cookie2
+export STRIPE=0123456789abcdef0123456789abcdef	0123456789abcdef0123456789abcdef
+htpasswd -b .htp bob Qx7htpw	Qx7htpw
+psql "postgresql://u:Qx7pgdsn@h/db"	Qx7pgdsn
+PGPASSWORD=Qx7pgpw psql	Qx7pgpw
+redis-cli -a Qx7redis	Qx7redis
+openssl enc -pass pass:Qx7ossl	Qx7ossl
+export TOKEN=Qx7tok&& ls	Qx7tok
+curl 'https://api.x/v1?api_key=Qx7query&x=1'	Qx7query
+curl 'https://api.x/v1?access_token=Qx7acctok'	Qx7acctok
+gh auth login --with-token <<< Qx7ghheredoc	Qx7ghheredoc
+python -c 'requests.get(u, auth=("bob","Qx7pyauth"))'	Qx7pyauth
+--password="Qx7 two words"	two words
+redis-cli -h db -a Qx7redisAuth ping	Qx7redisAuth
+mysql -h db -p Qx7pspace	Qx7pspace
+curl -b 'a=1; session=Qx7cookiejar; b=2' http://x	Qx7cookiejar
+curl -H 'Authorization: Token Qx7tokenhdr' http://x	Qx7tokenhdr
+curl -H 'authorization: bearer Qx7lowerbearer' http://x	Qx7lowerbearer
+mysql -u root db <<< 'Qx7herestr'	Qx7herestr
+cat <<EOF | mysql\nQx7heredocpw\nEOF	Qx7heredocpw
+echo Qx7YWJjZGVmZ2g= | base64 -d	Qx7YWJjZGVmZ2g
+export CLIENT_ID=9f86d081884c7d659a2feaa0c55ad015	9f86d081884c7d659a2feaa0c55ad015
+python3 -c "requests.get('http://x', auth=('alice','Qx7pyauth'))"	Qx7pyauth
+git clone https://bob:Qx7a@b@host/repo	Qx7a
+wget --password=Qx7wgetpw --user=al http://x	Qx7wgetpw
+wget --http-password Qx7wget2 http://x	Qx7wget2
+psql 'host=h user=u password=Qx7conninfo dbname=d'	Qx7conninfo
+export GITHUB_TOKEN=ghp_Qx7abcdefghijklmnopqrstuvwxyz0123	Qx7abcdefghijklmnopqrstuvwxyz0123
+ssh -i ~/.ssh/Qx7privname_rsa host	Qx7privname_rsa
+cd /home/Qx7username/projects && ls	Qx7username
+echo 'Qx7freetext secret sentence' > note.txt	Qx7freetext
+mysql -uroot -pQx7s5 db	Qx7s5
+mysql -pQx7s5b	Qx7s5b
+mysqldump -uroot -pQx7s5c db	Qx7s5c

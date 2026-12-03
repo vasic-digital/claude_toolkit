@@ -42,9 +42,10 @@ make_sandbox() {
   # that exports JEV_BASE_URL / JEV_KEY_VAR / LLMCTL_API_KEY / TYPESAFE_API_KEY (this host exports 7+) silently changes which endpoint,
   # key variable and bearer the code under test resolves, so a "no key" or "keys file wins" assertion passes or fails on the ambient
   # shell, not on the code. Suites that need one of these set it INLINE on the command they are testing.
+  # (review round 1, F11: provider key vars OPENROUTER_API_KEY / TYPESAFE_AI_API_KEY are scrubbed too, otherwise a real key leaks into cascade hops and key-equality checks become vacuous.)
   _cma_v=""
   for _cma_v in $(compgen -v); do
-    case "$_cma_v" in JEV_*|CMA_JEV_*|LLMCTL_API_KEY|TYPESAFE_API_KEY|TYPESAFE_BASE_URL) unset "$_cma_v" ;; esac
+    case "$_cma_v" in JEV_*|CMA_JEV_*|LLMCTL_API_KEY|TYPESAFE_API_KEY|TYPESAFE_AI_API_KEY|TYPESAFE_BASE_URL|OPENROUTER_API_KEY) unset "$_cma_v" ;; esac
   done
   unset _cma_v
   # Point at the real vendored Go toolchain so ccr-build/proxy-build work in

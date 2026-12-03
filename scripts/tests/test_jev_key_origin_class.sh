@@ -235,7 +235,11 @@ assert_eq "auth=yes err=0" "$(mcp https://api.typesafe.ai -)" "shipped pin: key 
 assert_eq "auth=none err=1" "$(mcp https://api.typesafe.ai OPENROUTER_API_KEY)" "shipped origin, wrong key variable: refused"
 assert_eq "auth=yes err=0" "$(mcp https://openrouter.ai/api OPENROUTER_API_KEY CMA_KEYS_FILE="$KEYS")" "I-2 shipped OpenRouter pin (base carries /api): key sent"
 assert_eq "auth=none err=1" "$(mcp https://openrouter.ai/api TYPESAFE_API_KEY CMA_KEYS_FILE="$KEYS")" "OpenRouter origin, TypeSafe key variable: refused"
-assert_eq "auth=yes err=0" "$(mcp https://127.0.0.1:9 -)" "loopback https: key sent"
+assert_eq "auth=yes err=0" "$(mcp https://127.0.0.1:9 TYPESAFE_API_KEY)" "loopback https: key sent"
+# Review round 4 (F-A): with no JEV_KEY_VAR, no matching cache entry and no shipped pin for the origin, the primary gets NO
+# guessed key variable (the old implicit TYPESAFE_API_KEY default is gone): no bearer leaves the process.
+# Review round 5 (m3): a positive assertion, so an empty or crashed harness output can no longer pass.
+assert_eq "auth=none err=1" "$(mcp https://127.0.0.1:9 -)" "loopback https without a key variable: no guessed TYPESAFE_API_KEY default (no request, error)"
 assert_eq "auth=yes err=0" "$(mcp https://llm.lan.example:8443 LLMCTL_API_KEY CMA_JEV_TRUSTED_ORIGINS=https://llm.lan.example:8443=LLMCTL_API_KEY LLMCTL_API_KEY="$DUMMY")" "operator-trusted origin: key sent"
 assert_eq "auth=none err=1" "$(mcp https://llm.lan.example:8443 TYPESAFE_API_KEY CMA_JEV_TRUSTED_ORIGINS=https://llm.lan.example:8443=LLMCTL_API_KEY)" "I1 mcp: a trusted origin is bound to ITS key variable only"
 assert_eq "auth=none err=1" "$(mcp 'https://127.0.0.1@evil.example.invalid' -)" "userinfo base: refused"
@@ -315,7 +319,9 @@ else
   case "$RG" in *"$DUMMY"*|*Bearer*) _fail "M2: refusal output carries no credential" "leak" ;; *) _pass "M2: refusal output carries no credential" ;; esac
   R="$(PLUG JEV_BASE_URL=https://api.typesafe.ai TYPESAFE_API_KEY="$DUMMY")"
   case "$R" in *Bearer*|*"$DUMMY"*) _fail "M2: harness output has no Authorization value" "leak" ;; *) _pass "M2: harness output has no Authorization value" ;; esac
-  R="$(PLUG JEV_BASE_URL=https://127.0.0.1:9 TYPESAFE_API_KEY="$DUMMY")"
+  # Review round 5 (OC-A): the plugin no longer defaults the key variable to TYPESAFE_API_KEY, so the operator names it
+  # (as the MCP case above does); the no-key-variable case is covered by test_jev_r5.sh (no key, no request).
+  R="$(PLUG JEV_BASE_URL=https://127.0.0.1:9 JEV_KEY_VAR=TYPESAFE_API_KEY TYPESAFE_API_KEY="$DUMMY")"
   assert_eq "true" "$(jq -r '.calls[0].auth_is_dummy' <<<"$R" 2>/dev/null || echo ERR)" "loopback https: key sent"
   R="$(PLUG JEV_BASE_URL=https://llm.lan.example:8443 JEV_KEY_VAR=LLMCTL_API_KEY LLMCTL_API_KEY="$DUMMY" CMA_JEV_TRUSTED_ORIGINS=https://llm.lan.example:8443=LLMCTL_API_KEY)"
   assert_eq "true" "$(jq -r '.calls[0].auth_is_dummy' <<<"$R" 2>/dev/null || echo ERR)" "operator-trusted origin: key sent"

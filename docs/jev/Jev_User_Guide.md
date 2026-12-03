@@ -1,5 +1,7 @@
 # Jev Decision Layer — User Guide
 
+Revision 4 · last modified 2026-12-02 · status: active (section 6 disclosure names the gate, the opencode plugin and the MCP server as senders and states what each switch really does; J-02/J-03 marked landed in the working tree, other PLANNED items marked)
+
 Full reference for the Jev decision-layer integration. Short version:
 [Jev_Quickstart.md](./Jev_Quickstart.md). Common questions:
 [Jev_FAQ.md](./Jev_FAQ.md). Implementation evidence: 9 test suites, 280
@@ -19,7 +21,7 @@ launch-time environment.
 
 ```
 detect_jev_records()            (scripts/claude-providers.sh)
-   │  probes: local llmctl gateway :8095 · LAN pins · OpenRouter · TypeSafe
+   │  probes: TypeSafe · OpenRouter · local llmctl gateway :8095 · LAN pins
    ▼
 resolve_records()  →  status.json (health bookkeeping) 
    │              →  NO aliases, NO kimi/pi renderer configs, NO models.json
@@ -148,7 +150,7 @@ consumers: the file is **parsed, never sourced** (an exact `NAME=value` or
 pair of matching quotes removed; nothing is expanded, so `$(cmd)`, backticks,
 `$VAR` and an inline `# comment` are literal text) and is used only if it is a
 regular readable file owned by the current user. Precedence:
-`JEV_API_KEY`/`TYPESAFE_API_KEY` > the env var named by `JEV_KEY_VAR` > the keys
+`JEV_API_KEY` (primary only) > the env var named by the primary's key variable (the matching cache entry's `key_var`; `JEV_KEY_VAR` only for an unmatched primary) > the keys
 file > key files (first listed file with a non-empty value) > the keyless
 placeholder `local`. The MCP server also treats a baked `JEV_API_KEY=local`
 (what `jev-setup` writes when the key was not resolvable at install time) as "no
@@ -187,7 +189,7 @@ example above yields `jev-lan-1`). Entry ids containing characters outside
 `[A-Za-z0-9._-]` are rejected with a warning. Disabled entries are never
 probed.
 
-### 2.3 OpenRouter (priority 30)
+### 2.3 OpenRouter (priority 8)
 
 Presence of a non-empty `OPENROUTER_API_KEY` in the keys file
 (`CMA_KEYS_FILE`, default `~/api_keys.sh`) emits `jev-openrouter`: base
@@ -196,7 +198,7 @@ upstream id, first in the pins `models` list), context 32000. Detection
 reads the keys file for the variable **name** only; no network call is made
 for hosted records.
 
-### 2.4 TypeSafe hosted (priority 40)
+### 2.4 TypeSafe hosted (priority 5, first choice)
 
 Presence of `TYPESAFE_API_KEY` in the keys file emits `jev-typesafe`: base
 `https://api.typesafe.ai`, model `jev-latest` (last in the pins `models`
@@ -205,13 +207,17 @@ Observed live on 2026-10-24: `jev-latest` resolved server-side to
 `jev-1.14.0` (the response `model` field said so); `jev-1.13.0` was still
 served. UNCONFIRMED: this has not been re-checked independently. Numeric scores of `jev-latest` can jitter in the second decimal
 between calls (the discrete decision did not change in the validation run), so
-pin `JEV_MODEL=jev-1.13.0` when bitwise-stable scores matter. TypeSafe hosted has a
-signup waitlist, which is why it ranks below OpenRouter.
+pin the model in the ranked cache entry (`model` field) or the shipped pin when bitwise-stable scores matter; an ambient `JEV_MODEL` applies only to an endpoint with no matching cache entry and is dropped, with the key and CA, when the launcher pair names a different endpoint (`CMA_JEV_ENDPOINT_ID`). TypeSafe hosted is
+the first-choice endpoint (priority 5): it is the primary, purpose-built Jev
+service, and the 2026-12-01 live evidence (section 12) showed that ranking it
+last made the layer fall onto a dead OpenRouter account. The earlier
+"signup waitlist" rationale for ranking it last is withdrawn.
 
 ### 2.5 Ranking and `CMA_JEV_PREFER`
 
-Lower priority number wins: **local (10) > LAN (20) > OpenRouter (30) >
-TypeSafe (40)**. `CMA_JEV_PREFER="jev-openrouter,jev-lan-1"` (comma list of
+Lower priority number wins: **TypeSafe (5) > OpenRouter (8) > local llmctl
+(10) > LAN (20)** (cloud first, local as fallback; changed 2026-12-01, J-01,
+landed in code and tests, awaiting review and merge). `CMA_JEV_PREFER="jev-openrouter,jev-lan-1"` (comma list of
 provider_ids) moves the listed ids to the front, in the order given; all
 other endpoints keep priority order behind them. Ties break on provider_id
 for determinism.
@@ -258,7 +264,7 @@ wrappers (`cma_run`, `cma_run_provider`, `cma_run_kimi`,
 `cma_run_kimi_provider`, `cma_run_pi`, `cma_run_pi_provider`) and exports,
 when an endpoint is resolved:
 
-- `JEV_BASE_URL`, `JEV_KEY_VAR` (the NAME of the key variable - the key
+- `JEV_BASE_URL`, `JEV_KEY_VAR` (the NAME of the key variable, used only for an unmatched primary: a cache entry matching the base URL always supplies its own `key_var` - the key
   value is never exported into the agent's environment; `jev-gate.sh` and
   `jev_mcp.py` resolve it themselves), `JEV_CA_FILE` (the non-secret CA path
   for an https gateway, only when the file exists), `JEV_MODEL`, `JEV_MODE`
@@ -389,7 +395,9 @@ shadow, exit 2 = deny with the reason on stderr).
 
 Decision flow:
 
-1. **Kill switch:** `JEV_GATE=off` → instant allow, nothing logged.
+1. **Kill switch:** `JEV_GATE=off` → instant allow, no request is sent and
+   no decision is made; each use is recorded in `$JEV_STATE_DIR/gate-off.log`
+   (reported by `jev-stats`) so an unevaluated tool call is never invisible.
 2. **Risk floor (deterministic, pre-Jev):** patterns such as `rm -rf /`,
    `mkfs`, `:(){`, `> /dev/sd`, `git push --force`, `| sh` / `| bash` force
    the outcome to at least `ask` regardless of the model's answer. The floor
@@ -407,16 +415,104 @@ Decision flow:
    `{"hookSpecificOutput":{"hookEventName":"PreToolUse",
    "permissionDecision":"allow|ask|deny","permissionDecisionReason":"jev: …"}}`.
 6. **Fail-open:** any transport/parse error or curl timeout
-   (`JEV_GATE_TIMEOUT`, 2 s) → allow, logged with a `fallback` reason:
+   (`JEV_GATE_TIMEOUT`, 2 s, clamped to (hook timeout - 0.2) / 2 = 2.4 s for the 5 s `JEV_GATE_HOOK_TIMEOUT` default, so one call can never outlive the agent's hook timeout) → allow, logged with a `fallback` reason:
    `timeout`, `unreachable` (connection refused / unresolvable host),
    `tls_untrusted` (certificate not trusted: set `JEV_CA_FILE`),
    `auth_rejected` (HTTP 401/403), `key_unpinned` (https key whose origin and
    key variable are not loopback, not a shipped pin and not in
    `CMA_JEV_TRUSTED_ORIGINS`: no request is made, so a key never reaches an
    unattested host; the endpoint cache and a pins override do not attest), `no_key` (https and no key found:
-   no request is made, so no bearer is ever sent blind) or the residual `endpoint_error`. Fail-closed is available via
+   no request is made, so no bearer is ever sent blind) or the residual `endpoint_error`.
+   A 2xx answer that is not JSON, or that carries no `gate` choice of `allow`/`ask`/`deny`,
+   is `endpoint_error` too (since round 4): the cascade moves to the next hop, no cooldown
+   is set or cleared for that endpoint, and if no hop answers the no-answer row of the
+   decision table applies. It is never read as `allow`. Fail-closed is available via
    `JEV_GATE_FAIL=closed` and is documented as risky: an endpoint outage then
    blocks all gated tool calls.
+
+**What is sent, by whom, and to whom (data disclosure).** Three components send data
+to a decision endpoint. A hosted endpoint receives only a redacted allowlist skeleton from the
+gate, the plugin and the MCP tools (operator decisions F-C 2026-12-01 and D10 2026-12-02); a local or
+LAN endpoint receives the text as described below.
+
+- **The gate hook (`jev-gate.sh`)**, for every gated tool call. A LOCAL or LAN endpoint
+  (loopback, RFC1918, link-local, `*.local`, `*.lan`) receives the raw tool input
+  (`tool_input`: the full command line, file paths, file contents of a Write or Edit,
+  URLs), truncated head+tail to 12000 characters (6000 + 6000). A HOSTED endpoint
+  receives only a REDACTED allowlist skeleton (tool name, command word, flags and
+  path shapes; never argument values, file contents or URLs), built per hop, so the
+  same call sends the raw input to the local hop and the skeleton to a hosted hop.
+- **The opencode plugin (`opencode-jev-plugin.js`)**, for every opencode tool call:
+  the same rule (local: tool name and input, first 12000 characters; hosted: the
+  skeleton, produced by a port of the gate's skeleton code and tested equal to it).
+  It asks one endpoint and never cascades.
+- **The MCP server (`jev_mcp.py`)**, only when an agent calls it. A LOCAL or LAN endpoint
+  receives the agent-composed text: `jev_ask` sends the `state` cut to the first 12000
+  characters plus the question text and the option labels; `jev_recommend_tier` sends the
+  `task_description` cut to the first 4000 characters and the `risk_hint`. A HOSTED endpoint
+  receives only the gate's allowlist skeleton (the MCP extracts and runs the gate's own
+  skeleton program, so there is one redaction): key names, length buckets and the option
+  COUNT, never the text; a choice is asked over positional ids (`opt1`..`optN`) and the answer
+  is mapped back to your own option locally. When no skeleton can be built (the gate file is
+  not next to the MCP server) the hosted call is refused (`skeleton_unavailable`, nothing is
+  sent) and the cascade moves on; the raw text is never the fallback. A hosted decision
+  therefore sees shapes, not content, and is shadow-only. (`jev_models` asks for the model
+  list only.) Nothing here is "untruncated".
+
+The gate and the MCP server try the endpoints in the ranked cache order: hosted
+providers first (TypeSafe 5, then OpenRouter 8), then the local gateway (10), then
+LAN pins (20); each hop gets its own payload (raw for a local or LAN hop, the skeleton for a hosted hop) when an earlier one fails. The
+raw input is not written to the decision log (only a truncated sha256 prefix); the
+calibration-sample log stores only a structural skeleton.
+
+What each switch really does:
+
+| Switch | Effect on what leaves the host |
+|---|---|
+| `JEV_GATE=off` | The gate and the opencode plugin send nothing. This is the only guaranteed send-nothing switch, and it does not cover the MCP server, which does not read it: an agent's `jev_ask` still sends unless the jev MCP registration is removed (`jev-setup --uninstall`). |
+| `CMA_JEV_PREFER=jev-local` | Reorders the endpoint cache when it is written (run `claude-providers sync-jev` afterwards) so the local gateway is tried first. It does NOT keep inputs on the host: when the local gateway fails or is cooling down, the gate and the MCP server fall through to the hosted hops with the same payload. |
+| `JEV_CASCADE=off` | The gate and the MCP server ask only the primary endpoint, never a later hop. The primary is cache[0] (the launcher overwrites `JEV_BASE_URL` with it in a launched session) or, for the MCP server, the base baked into its registration. Inputs stay on the host only while that primary is a local endpoint. |
+
+Combining `CMA_JEV_PREFER=jev-local` (with a fresh `claude-providers sync-jev`) and
+`JEV_CASCADE=off` keeps the gate and the MCP server on the local gateway while it is
+cache[0] and the MCP registration was written for it (`jev-setup --check` reports a
+registration whose baked base differs from cache[0]); it is still not a guarantee
+the way `JEV_GATE=off` is, because the ranking can change on the next cache refresh.
+
+**Consequence for enforce mode.** A hosted answer is shadow-only (decision table
+below). With the default ranking, hosted endpoints answer first, so while any hosted
+endpoint answers, `JEV_MODE=enforce` behaves as shadow: the would-be decision is
+logged and the call is allowed (the deterministic risk floor still asks). Enforce
+takes effect only when the answer comes from a local endpoint (local first by
+`CMA_JEV_PREFER` while the local gateway answers, or every hosted hop failed) or when no endpoint answers under
+`JEV_GATE_FAIL=closed`.
+
+**Decision table (one place decides; nothing else clamps `JEV_MODE`).** Inputs: mode, floor (the
+local deterministic risk floor: `ask` or none), who ANSWERED (`local` = loopback/RFC1918/link-local/`.local`/`.lan`,
+`hosted` = anything else, `none` = no endpoint gave an answer), the answer, and `JEV_GATE_FAIL` (open|closed).
+
+| mode | source | floor | result |
+|---|---|---|---|
+| shadow | any | any | passes through; the would-be answer is only logged |
+| enforce | local | any | `deny` answer blocks; `allow` gives `ask` when the floor is `ask`, else `allow` |
+| enforce | hosted | ask | `ask` (the floor is a local pattern match) |
+| enforce | hosted | none | passes through, logged as `shadow`: a hosted ANSWER never blocks |
+| enforce | none | ask | `ask` |
+| enforce | none | none | fail-open passes through; fail-closed (`JEV_GATE_FAIL=closed`) denies |
+
+Failing to get any answer is not a hosted answer, and the order in which endpoints were tried never matters.
+The table is enumerated exhaustively against the real gate by `scripts/tests/test_jev_gate_r3_table.sh`.
+
+**Calibration samples** (`calibration-samples.jsonl`, 0600, 7-day retention, `JEV_CALIBRATION_SAMPLE_N`) are written
+AFTER the decision is emitted, detached, and carry a structural skeleton (tool name, binary names, known subcommands,
+flag NAMES; every value is a typed placeholder such as `<arg>` or `<path>`; input truncated to 4096 characters) - never the
+command text. Without python3 only the tool name and a length bucket are stored. `jev-calibrate` reads the same fields
+(`question`, `criteria`, `state_text`, ...); `state_text` is now a multi-line skeleton instead of redacted text.
+
+**Key values in registrations.** `jev-setup` writes base URLs only into the Claude/Kimi/OpenCode MCP registrations; the
+gate and the MCP server resolve key VALUES by variable name at call time, a value goes only to the origin it was provisioned
+for, and plain http never carries a bearer. `jev-setup --check` flags a registration that still bakes a key from an older
+version, and a re-run replaces the entry (UNCONFIRMED: whether any MCP client needs the key in the registration env).
 
 Evidence log — one JSON line per gated call in
 `$JEV_STATE_DIR/decisions.jsonl` (`JEV_STATE_DIR` default
@@ -643,11 +739,14 @@ refuses to overwrite without `--force` and never runs npm itself — it prints
 | `CMA_JEV_LOCAL_MODEL` | — | Pin the model of the local decision gateway (else evidence-ranked; see §2.1). |
 | `CMA_JEV_LLMCTL_TIMEOUT` | `20` | Seconds allowed to each `llmctl status/plan --json` call of the model ranking. |
 | `CMA_LLMCTL_BIN` | `providers/llmctl.json` `bin`, else `llmctl` | llmctl executable used by the model ranking. |
-| `JEV_GATE` | `on` | `off` = gate kill switch (instant allow, nothing logged). |
+| `JEV_GATE` | `on` | `off` = gate kill switch (instant allow, no request; each use is written to `gate-off.log`). |
 | `JEV_GATE_THRESHOLD` | `0.8` | Risky-probability deny floor. |
 | `JEV_RISKY_THRESHOLD` | `0.7` | Risky-probability floor that escalates allow→ask. |
-| `JEV_GATE_TIMEOUT` | `2` | Gate curl timeout (seconds). |
+| `JEV_GATE_TIMEOUT` | `2` | Gate curl timeout per hop (seconds), clamped to `(JEV_GATE_HOOK_TIMEOUT - 0.2) / 2` (2.4 by default). |
+| `JEV_GATE_HOOK_TIMEOUT` | `5` | The agent's PreToolUse hook timeout, used only for the clamp above. |
 | `JEV_GATE_FAIL` | `open` | `closed` = fail-closed on endpoint error (risky; §6). |
+| `JEV_CASCADE` | `on` | `off` = primary endpoint only, no failover to the ranked endpoint cache (gate and MCP server). |
+| `CMA_JEV_PREFER` | — | Comma list of provider ids (e.g. `jev-local`) promoted to the front of the endpoint cache when it is written (`claude-providers sync-jev`). Reorders only; it does not keep tool inputs on the host (§6). |
 | `JEV_STATE_DIR` | `~/.local/state/jev` (`<CMA_PROVIDERS_DIR>/jev-state` when that is set) | Evidence log directory. |
 | `JEV_MCP_TIMEOUT` | `4` | MCP server HTTP timeout (seconds). |
 | `JEV_AGENT` | `unknown` | Agent name fallback in the evidence log. |
@@ -655,7 +754,6 @@ refuses to overwrite without `--force` and never runs npm itself — it prints
 | `CMA_JEV_PINS_FILE` | `scripts/providers/jev.json` | Pins-file override (test seam). |
 | `CMA_JEV_HTTP_TIMEOUT` | `2` | Detection probe timeout (seconds). |
 | `CMA_JEV_CACHE_TTL` | `300` | Endpoint-cache TTL (seconds). |
-| `CMA_JEV_PREFER` | — | Comma list of provider_ids ranked first. |
 | `CMA_JEV_DISABLE` | `0` | `1` = global opt-out (no exports, no notice, no refresh). |
 | `CMA_JEV_QUIET` | `0` | `1` = suppress the INACTIVE notice. |
 | `CMA_JEV_ACTIVE` / `CMA_JEV_ENDPOINT_ID` | — | Launch-time outputs of `cma_jev_env`. |
@@ -682,8 +780,12 @@ refuses to overwrite without `--force` and never runs npm itself — it prints
    older material are wrong/renamed — do not reference them.
 8. `jev-stats` token savings are documented **estimates**, not metered
    values.
-9. TypeSafe hosted has a signup waitlist; OpenRouter is the reliable hosted
-   path — reflected in the endpoint priority order.
+9. Endpoint order is TypeSafe 5 > OpenRouter 8 > local 10 > LAN 20 (since
+   2026-12-01; the earlier waitlist-based reasoning is withdrawn). A hosted
+   endpoint can still be unusable (exhausted credits, HTTP 402); the gate and
+   the MCP server then classify the failure, cool the endpoint down and cascade
+   to the next ranked hop (J-02, landed in the working tree, gate-logic tests
+   only; not yet exercised against a live endpoint), see sections 6 and 12.
 10. StartLux-Decision local replication weights are **CC BY-NC-4.0** —
     non-commercial use only (code is Apache-2.0). See
     [../research/jev-ecosystem.md](../research/jev-ecosystem.md).
@@ -699,3 +801,39 @@ refuses to overwrite without `--force` and never runs npm itself — it prints
     local-model validation by §11.4.277; Vision QA by §11.4.278; the toolkit's
     hub-engine placement by §11.4.28(C)/§11.4.31 (see
     [hub-engine-placement](../diagrams/hub-engine-placement.svg)).
+
+## 12. Why was the decision layer not active? (2026-12-01 investigation)
+
+Revision 2 · 2026-12-02 · status: active; J-02 and J-03 landed in the working tree (gate-logic tests green, no live run), the other PLANNED items are not yet landed
+(MASTER_TODO `docs/jev/MASTER_TODO.md` in the constitution repository is the
+live tracker). Evidence was measured on the live host on 2026-12-01.
+
+| Cause | What was found | Fix | State |
+|---|---|---|---|
+| RC1 | OpenRouter credits exhausted: HTTP 402, total usage 20.20 of 20 USD, hidden behind a generic `endpoint_error` (171,750 of 173,368 gate records were `endpoint_error`) | classify 402/429/5xx/auth, per-endpoint cooldown (J-02) | J-02 landed in the working tree (gate-logic tests green, not live-run), awaiting review |
+| RC2 | Static ranking placed TypeSafe last (priority 40), so the dead OpenRouter (30) always won; no liveness failover | ranking TypeSafe 5 / OpenRouter 8 / local 10 / LAN 20 (J-01); cascade by rank (J-02) | J-01 and J-02 landed in the working tree (gate-logic tests green, not live-run), awaiting review |
+| RC3 | Calibration impossible: gate rows carry no `state_text` or criteria, so 203041 of 203041 rows were skipped; no timer | separate sampled, redacted, 0600 calibration-sample log (J-03); calibrator consumer and timers (J-04) | J-03 landed in the working tree (structural-skeleton samples, tests green); J-04 PLANNED |
+| RC4 | No periodic status or credits reporting | status banner, periodic line, change alerts, daily report (J-05) | PLANNED |
+| RC5 | A local `decide-nli` was running on port 8096 but not detected; `llmctl plan` showed decide instances = 0 while profiles fit | detect running `decide-*` profiles, explain instances = 0 (J-06) | PLANNED |
+
+### 12.1 Operator decisions of 2026-12-01
+
+- Hosted endpoints stay in shadow mode at the gate (hosted never enforces, section 6).
+- HTTP 402 means cooldown for that endpoint with automatic recovery.
+- Failover cascades by rank: TypeSafe 5, OpenRouter 8, local 10, LAN 20.
+- Status: session banner, periodic line, change alerts and a daily report.
+- Calibration: daily timer, weekly full run, sample-size trigger and manual run;
+  labels come from the main LLM alias at the lightest capable tier.
+- Delivery: hotfix PR first (J-01/J-02), then a bundle (J-03..J-08); a
+  PROVISIONAL pre-release, the conductor merges after the review GO.
+
+### 12.2 Feature state (PLANNED until the implementing agent's evidence lands)
+
+Landed in the working tree (gate-logic tests, no live run): failover with
+cooldown (J-02, `JEV_CASCADE`, `endpoint-health.json`) and the calibration
+sample log (J-03, `JEV_CALIBRATION_SAMPLE_N`). Still PLANNED: calibrator
+timers (J-04), status banner and report (J-05), local `decide-*` detection
+(J-06). Environment variable names for the still-PLANNED features are not yet fixed by
+landed code: UNCONFIRMED until the implementing agents report them; this guide
+will list names with defaults then (section 10 lists the variables that exist
+today).
