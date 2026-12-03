@@ -52,7 +52,10 @@ run "https://127.0.0.1.example.com:9"; assert_eq 0 "$RC" "127.0.0.1.example.com 
 run "https://user@api.example.com:9"; assert_eq 0 "$RC" "userinfo hosted"
 run "https://127.0.0.1:9@evil.example.com"; assert_eq 0 "$RC" "loopback-looking userinfo is hosted"
 run "https://localhost:9@evil.example.com"; assert_eq 0 "$RC" "localhost userinfo is hosted"
-assert_eq shadow "$(lastmode)" "userinfo spoof clamped to shadow"
+# J-02 R1 F2: the early JEV_BASE_URL clamp was removed (enforce still applies to the risk floor / local answers). The spoofed hosted
+# origin is key_unpinned here, so NOTHING answered: the proof that matters is that it never blocks and records no deny.
+assert_eq 0 "$RC" "userinfo spoof never blocks"
+assert_eq allow "$(lastans)" "userinfo spoof: no deny recorded (nothing hosted answered)"
 it "plain-http userinfo spoof of a loopback host is hosted (shadow), plain-http loopback enforces"
 run "http://127.0.0.1:9@evil.example.com"; assert_eq 0 "$RC" "http userinfo spoof does not block"
 run "http://127.0.0.1:9"; assert_eq 2 "$RC" "plain-http loopback still enforces"

@@ -233,6 +233,34 @@ _backup() { # _backup <file> — copy once per run, only when we will write
   fi
 }
 
+# _baked_keys <file> <jq-path-to-env-object> <label> - registrations carry base URLs only; the gate and the MCP server resolve key
+# VALUES by variable name at call time (review round 3). Returns 1 (and says so, never printing a value) when a registration still
+# holds a key value left by an older version; a plain install/re-run replaces the whole jev entry, which scrubs it.
+# UNCONFIRMED: whether any MCP client needs the key in the registration env (the shipped server resolves it itself).
+_baked_keys() {
+  [ -f "$1" ] || return 0
+  if jq -e "(($2) // {}) | (has(\"TYPESAFE_API_KEY\") or has(\"JEV_API_KEY\"))" "$1" >/dev/null 2>&1; then
+    _say "$3: $1 jev registration BAKES a key value (stale) - re-run jev-setup --yes to scrub it"
+    return 1
+  fi
+  return 0
+}
+
+# _baked_base <file> <jq-path-of-env-object> <agent> <current cache[0] base> : a registration bakes JEV_BASE_URL at setup time;
+# when the ranked cache later puts another endpoint first, the launcher exports JEV_KEY_VAR / CMA_JEV_ENDPOINT_ID for cache[0]
+# while the MCP server still runs on the baked base. The consumers resolve that safely (the entry matching the base wins, review
+# round 5), but the registration then serves a different endpoint than the one the launcher announces: report it (rc 1).
+_baked_base() {
+  [ -f "$1" ] || return 0
+  local _b _c="$4"
+  _b="$(jq -r "(($2) // {}) | .JEV_BASE_URL // \"\"" "$1" 2>/dev/null)"
+  while [ "${_b%/}" != "$_b" ]; do _b="${_b%/}"; done
+  while [ "${_c%/}" != "$_c" ]; do _c="${_c%/}"; done
+  [ -n "$_b" ] && [ -n "$_c" ] && [ "$_b" != "$_c" ] || return 0
+  _say "$3: $1 jev registration bakes JEV_BASE_URL $_b which differs from the current endpoint cache[0] $_c - re-run jev-setup --yes"
+  return 1
+}
+
 # _jq_merge <file> <jq-program> [args...] — atomic, backup-first, no-op-safe.
 # Owner-only permissions throughout: these files can carry provider API keys
 # (security review finding: Insecure File Permissions on Credential Writes).
@@ -254,26 +282,15 @@ _jq_merge() {
   fi
 }
 
-# Endpoint material for MCP registrations. The cache is NOT trusted: the key
-# variable must be a plain name and the real key is materialised only when the
-# base origin is allowed to receive it (loopback, a shipped pin for that same
-# key variable, or CMA_JEV_TRUSTED_ORIGINS) - the same rule the gate, the MCP
-# server and the plugin apply at send time. Otherwise the placeholder "local"
-# is written, never the secret.
-_jev_endpoint_env() { # echoes TAB-separated base_url, api_key
-  local base="" key="" kv=""
+# Endpoint material for MCP registrations: the base URL ONLY. No key value is read here (review round 4: the value it used to
+# read was ignored by every caller); the MCP server resolves the key variable itself at call time, from the cache entry that
+# matches its base URL, so no secret is ever copied into an agent config.
+_jev_endpoint_env() { # echoes the base_url of the first ranked cache endpoint (or nothing)
+  local base=""
   if [ -s "$CACHE" ] && command -v jq >/dev/null 2>&1; then
     base=$(jq -r '.endpoints[0].base_url // ""' "$CACHE" 2>/dev/null)
-    kv=$(jq -r '.endpoints[0].key_var // ""' "$CACHE" 2>/dev/null)
   fi
-  case "$kv" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) kv="" ;; esac
-  if [ -n "$kv" ] && [ -n "$base" ] && [ -f "${CMA_KEYS_FILE:-$HOME/api_keys.sh}" ] \
-     && [ "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import jev_mcp; print(1 if jev_mcp._origin_allows_key(sys.argv[2], sys.argv[3]) else 0)' "$SCRIPTS_DIR" "$base" "$kv" 2>/dev/null)" = 1 ]; then
-    key=$(KV="$kv" bash -c 'source "${CMA_KEYS_FILE:-$HOME/api_keys.sh}" >/dev/null 2>&1; printf %s "${!KV:-}"' 7>&-)
-  fi
-  # NOT resolved here from the jev key files: the MCP server resolves the variable itself at call time, so the secret is never
-  # copied into an agent config (an unresolved key is the placeholder "local", which jev_mcp.py treats as "no direct key").
-  printf '%s\t%s' "$base" "${key:-local}"
+  printf '%s' "$base"
 }
 
 # ---------------------------------------------------------------------------
@@ -405,11 +422,8 @@ CLAUDE_MD_END='<!-- cma-jev:decision-architecture END -->'
 
 install_claude() {
   local home sf mcpf changed=0
-  local ep_base ep_key IFS_SAVE="$IFS"
-  IFS="$(printf '\t')"; read -r ep_base ep_key <<EOF
-$(exec 7>&-; _jev_endpoint_env)
-EOF
-  IFS="$IFS_SAVE"
+  local ep_base
+  ep_base="$(exec 7>&-; _jev_endpoint_env)"
   while IFS= read -r home; do
     sf="$home/settings.json"
     if [ "$UNINSTALL" = 1 ]; then
@@ -458,12 +472,13 @@ EOF
     if [ "$CHECK" = 1 ]; then
       jq -e '.mcpServers.jev' "$mcpf" >/dev/null 2>&1 \
         && _say "claude: $mcpf mcp OK" || { _say "claude: $mcpf MISSING jev mcp"; changed=1; }
+      _baked_keys "$mcpf" '.mcpServers.jev.env' "claude" || changed=1
+      _baked_base "$mcpf" '.mcpServers.jev.env' "claude" "${ep_base:-}" || changed=1
     else
       _jq_merge "$mcpf" '.mcpServers //= {} | .mcpServers.jev =
         { command: "python3", args: [$srv],
-          env: { TYPESAFE_BASE_URL: $base, TYPESAFE_API_KEY: $key,
-                 JEV_BASE_URL: $base, JEV_API_KEY: $key } }' \
-        --arg srv "$MCP_SERVER" --arg base "${ep_base:-}" --arg key "${ep_key:-local}"
+          env: { TYPESAFE_BASE_URL: $base, JEV_BASE_URL: $base } }' \
+        --arg srv "$MCP_SERVER" --arg base "${ep_base:-}"
     fi
   done < <(_claude_homes)
 
@@ -580,11 +595,8 @@ _kimi_block_write() {
 }
 
 install_kimi() {
-  local home conf mcpf changed=0 ep_base ep_key IFS_SAVE="$IFS" hooks_ok=0
-  IFS="$(printf '\t')"; read -r ep_base ep_key <<EOF
-$(exec 7>&-; _jev_endpoint_env)
-EOF
-  IFS="$IFS_SAVE"
+  local home conf mcpf changed=0 ep_base hooks_ok=0
+  ep_base="$(exec 7>&-; _jev_endpoint_env)"
   if [ "$UNINSTALL" = 0 ]; then
     # Same validator as the twin renderer: the gate path is emitted inside a TOML
     # basic string, so a backslash, quote or control character would corrupt the
@@ -649,12 +661,13 @@ EOF
     if [ "$CHECK" = 1 ]; then
       jq -e '.mcpServers.jev' "$mcpf" >/dev/null 2>&1 \
         && _say "kimi: $mcpf mcp OK" || { _say "kimi: $mcpf MISSING jev mcp"; changed=1; }
+      _baked_keys "$mcpf" '.mcpServers.jev.env' "kimi" || changed=1
+      _baked_base "$mcpf" '.mcpServers.jev.env' "kimi" "${ep_base:-}" || changed=1
     else
       _jq_merge "$mcpf" '.mcpServers //= {} | .mcpServers.jev =
         { command: "python3", args: [$srv],
-          env: { TYPESAFE_BASE_URL: $base, TYPESAFE_API_KEY: $key,
-                 JEV_BASE_URL: $base, JEV_API_KEY: $key } }' \
-        --arg srv "$MCP_SERVER" --arg base "${ep_base:-}" --arg key "${ep_key:-local}"
+          env: { TYPESAFE_BASE_URL: $base, JEV_BASE_URL: $base } }' \
+        --arg srv "$MCP_SERVER" --arg base "${ep_base:-}"
     fi
   done < <(_kimi_homes)
   [ "$CHECK" = 0 ] && [ "$UNINSTALL" = 0 ] && \
@@ -711,11 +724,8 @@ install_pi() {
 install_opencode() {
   local plugin_src="$SCRIPTS_DIR/opencode-jev-plugin.js"
   local plugin_dst="$HOME/.config/opencode/plugins/jev-gate.js"
-  local changed=0 ep_base ep_key IFS_SAVE="$IFS"
-  IFS="$(printf '\t')"; read -r ep_base ep_key <<EOF
-$(exec 7>&-; _jev_endpoint_env)
-EOF
-  IFS="$IFS_SAVE"
+  local changed=0 ep_base
+  ep_base="$(exec 7>&-; _jev_endpoint_env)"
   if [ "$UNINSTALL" = 1 ]; then
     rm -f "$plugin_dst"
     if [ -f "$OPENCODE_CONFIG" ]; then
@@ -732,6 +742,8 @@ EOF
       && _say "opencode: plugin file OK" || { _say "opencode: plugin file MISSING/stale"; changed=1; }
     jq -e '.mcp.jev' "$OPENCODE_CONFIG" >/dev/null 2>&1 \
       && _say "opencode: mcp entry OK" || { _say "opencode: mcp entry MISSING in $OPENCODE_CONFIG"; changed=1; }
+    _baked_keys "$OPENCODE_CONFIG" '.mcp.jev.environment' "opencode" || changed=1
+    _baked_base "$OPENCODE_CONFIG" '.mcp.jev.environment' "opencode" "${ep_base:-}" || changed=1
     return $changed
   fi
   mkdir -p "$(dirname "$plugin_dst")" 2>/dev/null || true
@@ -740,11 +752,10 @@ EOF
   _jq_merge "$OPENCODE_CONFIG" '
     .mcp //= {} | .mcp.jev =
       { type: "local", command: ["python3", $srv],
-        environment: { TYPESAFE_BASE_URL: $base, TYPESAFE_API_KEY: $key,
-                       JEV_BASE_URL: $base, JEV_API_KEY: $key } } |
+        environment: { TYPESAFE_BASE_URL: $base, JEV_BASE_URL: $base } } |
     .plugin = ( ( (.plugin // []) + ["file://" + $plug] ) | unique )' \
     --arg srv "$MCP_SERVER" --arg plug "$plugin_dst" \
-    --arg base "${ep_base:-}" --arg key "${ep_key:-local}"
+    --arg base "${ep_base:-}"
   _say "jev-setup: opencode plugin + mcp installed ($plugin_dst)"
   _say "  CAVEAT: tool.execute.before does NOT intercept MCP tool calls (upstream #2319)"
   _say "          or subagent tool calls (#5894) — the gate covers built-in tools only."

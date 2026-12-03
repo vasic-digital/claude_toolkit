@@ -356,47 +356,58 @@ if [ "$HAVE_FLOCK" = 1 ]; then
   flock -n "$LOCKF" -c true 2>/dev/null && _pass "lock free after jev-setup exits although its child still runs" || _fail "a child of jev-setup still holds the config lock"
 else _skip "flock(1) not installed"; fi
 
-it "K8c: no child spawned INSIDE a locked section inherits the lock (api_keys.sh background child, --agents kimi)"
+# J-09b: jev-setup no longer sources the keys file (setup writes base URLs only), so the keys file can no longer be used to inject a
+# child into a locked section. The vehicle is now a PATH wrapper for jq - a command jev-setup really runs INSIDE its locked sections:
+# on the FIRST jq call whose arguments mention mcpServers (the MCP registration merge) it runs $1 (a shell snippet), then execs the real jq.
+_jqhook() {
+  mkdir -p "$HOME/stubbin"; local real; real="$(command -v jq)"
+  printf '%s\n' '#!/bin/bash' "REAL='$real'" \
+    'case "$*" in *mcpServers*) if [ ! -e "$HOME/jqhook.done" ]; then : > "$HOME/jqhook.done"; ' "$1" ' fi;; esac' \
+    'exec "$REAL" "$@"' > "$HOME/stubbin/jq"
+  chmod +x "$HOME/stubbin/jq"
+}
+
+it "K8c: no child spawned INSIDE a locked section inherits the lock (background child of a jq wrapper run inside the section, --agents kimi)"
 if [ "$HAVE_FLOCK" = 1 ]; then
   _cell
-  printf ': > "$HOME/keys.ran"\n( sleep 15 >/dev/null 2>&1 & )\nexport JEV_TEST_KEY=abc\n' > "$HOME/keys.sh"
+  _jqhook ': > "$HOME/keys.ran"; ( sleep 15 >/dev/null 2>&1 & )'
   printf '{"version":1,"generated_at":1,"ttl":300,"endpoints":[{"provider_id":"p","base_url":"https://127.0.0.1:1","model":"m","priority":1,"key_var":"JEV_TEST_KEY"}]}\n' \
     > "$HOME/.local/share/claude-multi-account/providers/jev-endpoints.json"
-  CMA_KEYS_FILE="$HOME/keys.sh" bash "$SETUP" --quiet --yes --agents kimi >"$HOME/.out" 2>&1; rc=$?
+  PATH="$HOME/stubbin:$PATH" bash "$SETUP" --quiet --yes --agents kimi >"$HOME/.out" 2>&1; rc=$?
   assert_eq 0 "$rc" "jev-setup rc"
-  [ -e "$HOME/keys.ran" ] && _pass "keys file was really sourced (child spawned)" || _fail "keys file never sourced - test would be vacuous"
+  [ -e "$HOME/keys.ran" ] && _pass "the jq hook really ran inside the section (child spawned)" || _fail "jq hook never ran - test would be vacuous"
   flock -n "$LOCKF" -c true 2>/dev/null && _pass "lock free after jev-setup exits although the keys-file child still runs" || _fail "the keys-file child inherited the config lock"
 else _skip "flock(1) not installed"; fi
 
-it "K8d: a keys-file process still running when jev-setup is SIGKILLed does not keep the config lock"
+it "K8d: SIGKILL of jev-setup inside a locked section leaves the lock held only until the section's own short-lived child exits"
+# J-09b: the premise changed. The old K8d proved that a keys-file process (untrusted user script, sourced inside the section) did not
+# inherit fd 7 and so could not keep the lock after a SIGKILL. jev-setup no longer sources the keys file, so that child no longer
+# exists. The remaining in-section children are jq calls (trusted, short-lived, NOT fd-7-guarded). What still must hold: after the
+# SIGKILL the lock is released as soon as those children exit - no lingering holder.
 if [ "$HAVE_FLOCK" = 1 ]; then
   _cell
-  printf ': > "$HOME/keys.ran"\nsleep 25 >/dev/null 2>&1 &\necho $! > "$HOME/kid"\nwait\nexport JEV_TEST_KEY=abc\n' > "$HOME/keys.sh"
+  _jqhook ': > "$HOME/keys.ran"; sleep 3'
   printf '{"version":1,"generated_at":1,"ttl":300,"endpoints":[{"provider_id":"p","base_url":"https://127.0.0.1:1","model":"m","priority":1,"key_var":"JEV_TEST_KEY"}]}\n' \
     > "$HOME/.local/share/claude-multi-account/providers/jev-endpoints.json"
-  CMA_KEYS_FILE="$HOME/keys.sh" bash "$SETUP" --quiet --yes --agents kimi >"$HOME/.out" 2>&1 & SP=$!
-  n=0; while [ ! -s "$HOME/kid" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
-  [ -s "$HOME/kid" ] && _pass "keys-file child is running inside the locked section" || _fail "keys file never reached its blocking point - test would be vacuous"
-  flock -n "$LOCKF" -c true 2>/dev/null && _fail "lock not held while jev-setup is inside the kimi section - test would be vacuous" || _pass "lock is held inside the section (positive control)"
+  PATH="$HOME/stubbin:$PATH" bash "$SETUP" --quiet --yes --agents kimi >"$HOME/.out" 2>&1 & SP=$!
+  n=0; while [ ! -e "$HOME/keys.ran" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+  [ -e "$HOME/keys.ran" ] && _pass "the in-section child is running" || _fail "jq hook never ran - test would be vacuous"
+  flock -n "$LOCKF" -c true 2>/dev/null && _fail "lock not held inside the kimi section - test would be vacuous" || _pass "lock is held inside the section (positive control)"
   kill -9 "$SP" 2>/dev/null; wait "$SP" 2>/dev/null
-  sleep 0.5
-  flock -n "$LOCKF" -c true 2>/dev/null && _pass "lock free after SIGKILL although the keys-file process still runs" || _fail "the keys-file process inherited fd 7 and keeps the config lock"
-  kid="$(cat "$HOME/kid" 2>/dev/null)"; [ -n "$kid" ] && kill "$kid" 2>/dev/null
-  # the orphaned keys-file shell exits once its sleep is gone
-  sleep 0.3
+  sleep 4.5
+  flock -n "$LOCKF" -c true 2>/dev/null && _pass "lock free once the section's child has exited after SIGKILL" || _fail "a lingering holder keeps the config lock after SIGKILL"
 else _skip "flock(1) not installed"; fi
 
 it "K9: the Kimi config section takes the lock itself (a holder appearing AFTER the pre-flight probe blocks it)"
 if [ "$HAVE_FLOCK" = 1 ]; then
   _cell
-  # The keys file is sourced by the claude step, which runs BEFORE the kimi section and after the
-  # pre-flight probe: it starts a detached holder of the config lock and waits until it really holds it.
-  printf '( flock -x "%s" -c ": > \"%s/held\"; sleep 8" >/dev/null 2>&1 7>&- & )\nn=0; while [ ! -e "%s/held" ] && [ $n -lt 40 ]; do sleep 0.1; n=$((n+1)); done\nexport JEV_TEST_KEY=abc\n' \
-    "$LOCKF" "$HOME" "$HOME" > "$HOME/keys.sh"
+  # The MCP registration merge of the claude step runs BEFORE the kimi section and after the pre-flight probe: the jq wrapper starts
+  # a detached holder of the config lock there and waits until it really holds it.
+  _jqhook '( flock -x "'"$LOCKF"'" -c ": > \"\$HOME/held\"; sleep 8" >/dev/null 2>&1 7>&- & ); n=0; while [ ! -e "$HOME/held" ] && [ $n -lt 40 ]; do sleep 0.1; n=$((n+1)); done'
   printf '{"version":1,"generated_at":1,"ttl":300,"endpoints":[{"provider_id":"p","base_url":"https://127.0.0.1:1","model":"m","priority":1,"key_var":"JEV_TEST_KEY"}]}\n' \
     > "$HOME/.local/share/claude-multi-account/providers/jev-endpoints.json"
   before="$(cat "$KNAT")"
-  JEV_KIMI_LOCK_WAIT=2 CMA_KEYS_FILE="$HOME/keys.sh" bash "$SETUP" --quiet --yes --agents claude,kimi >"$HOME/.out" 2>&1; rc=$?
+  JEV_KIMI_LOCK_WAIT=2 PATH="$HOME/stubbin:$PATH" bash "$SETUP" --quiet --yes --agents claude,kimi >"$HOME/.out" 2>&1; rc=$?
   [ -e "$HOME/held" ] && _pass "the holder really held the lock (test not vacuous)" || _fail "holder never started - test would be vacuous"
   assert_eq 1 "$rc" "jev-setup rc when the kimi section cannot take the lock"
   grep -q 'remaining steps skipped' "$HOME/.out" && _pass "reports the skipped steps" || _fail "no 'remaining steps skipped' message: $(cat "$HOME/.out")"

@@ -1,5 +1,7 @@
 # Jev Decision Layer — FAQ
 
+Revision 3 · last modified 2026-12-02 · status: active (data disclosure names all three senders; failover status matches the User Guide)
+
 See also: [Quickstart](./Jev_Quickstart.md) · [User Guide](./Jev_User_Guide.md)
 
 ## General
@@ -45,6 +47,31 @@ endpoint error) and is documented as risky. The deterministic risk floor
 (`rm -rf /`, `mkfs`, `git push --force`, `| sh`, …) applies even when the
 endpoint is down, so the most destructive patterns still get at least `ask`.
 
+### What does the gate send to the endpoint, and to whom?
+
+Three components send data. The gate hook sends the raw tool input of every gated call
+to a LOCAL or LAN endpoint (truncated head+tail to 12000 characters) and only a
+redacted allowlist skeleton (no argument values, contents or URLs) to a HOSTED endpoint;
+the opencode plugin applies the same rule (first 12000 characters locally, skeleton
+for hosted); the MCP server sends the agent-composed `state` of `jev_ask` (first 12000
+characters, with its question text and option labels) and the `task_description` of `jev_recommend_tier`
+(first 4000 characters) as they are to a LOCAL or LAN endpoint, and only the allowlist skeleton to a HOSTED one
+(the call is refused when no skeleton can be built). Nothing
+is sent untruncated. The gate and the MCP server try the endpoints in ranked order, hosted
+providers first (TypeSafe, then OpenRouter), then the local gateway, then LAN pins;
+each hop gets its own payload (raw for local or LAN, skeleton for hosted) when an earlier one fails. The raw input is not
+logged (the decision log keeps only a sha256 prefix). The only guaranteed way to send
+nothing is `JEV_GATE=off`, and it covers the gate and the opencode plugin only; the
+MCP server does not read it, so remove its registration (`jev-setup --uninstall`) to
+stop `jev_ask` from sending. `CMA_JEV_PREFER=jev-local` (then `claude-providers
+sync-jev`) only puts the local gateway first: when it fails, the gate and the MCP
+server still fall through to the hosted hops. `JEV_CASCADE=off` stops that
+fall-through but keeps the primary (cache[0], or the base baked into the MCP
+registration), so it keeps inputs on the host only while that primary is local.
+Consequence: hosted answers are shadow-only, so while a hosted endpoint answers
+first, `JEV_MODE=enforce` behaves as shadow.
+See the User Guide, section 6.
+
 ## Endpoints and detection
 
 ### Why did my `jev-local` endpoint disappear?
@@ -62,24 +89,32 @@ Add it to the `"lan"` array in `scripts/providers/jev.json` with
 `"enabled": true` (shipped default: empty array). A pin is a trust
 declaration — `host` may be a LAN address or a remote cloud host you
 control; either way it is probed (`/healthz` + `/v1/models`) on sync and
-recorded with `lan_exposed: true`. LAN pins rank at priority 20, ahead of
-both hosted sources.
+recorded with `lan_exposed: true`. LAN pins rank at priority 20, behind
+both hosted sources and the local gateway.
 
 ### How do I force a specific endpoint when several are up?
 
 `CMA_JEV_PREFER="jev-openrouter,jev-lan-1"` — a comma list of provider_ids,
 ranked first in the order given; everything else keeps the default order
-(local 10 > LAN 20 > OpenRouter 30 > TypeSafe 40). See
+(TypeSafe 5 > OpenRouter 8 > local 10 > LAN 20). See
 `claude-providers list` under `## Decision endpoints (Jev)` for the resolved
 order.
 
-### Why does TypeSafe hosted rank last?
+### Why does TypeSafe hosted rank first?
 
-Priority order is local-first, then user-declared pins, then the hosted
-paths — and of the hosted paths, TypeSafe 1P has a signup waitlist while
-OpenRouter works with any OpenRouter key, so OpenRouter ranks above it. All
-four sources are always detected; ranking only decides which one
-`endpoints[0]` (the one launches use) points at.
+Order is cloud first, local as fallback: TypeSafe 5 > OpenRouter 8 > local
+llmctl 10 > LAN 20. TypeSafe is the primary Jev service. Until 2026-12-01 it
+ranked last (the old text blamed a signup waitlist), and live evidence showed
+the cost: OpenRouter credits were exhausted (HTTP 402, 20.20 of 20 USD used),
+so most gate calls failed (171,750 of 173,368 records were `endpoint_error`).
+All sources are still always detected; ranking decides which one
+`endpoints[0]` points at. Automatic failover to the next healthy endpoint (J-02, `JEV_CASCADE`, cooldown in
+`endpoint-health.json`) has landed in the working tree with gate-logic tests and no
+live run yet. See the User Guide section 12.
+
+### Why was the decision layer not active?
+
+See User Guide section 12 (root causes RC1 to RC5, with measured evidence).
 
 ### Why don't Jev endpoints get aliases like `jev-local` I can launch?
 

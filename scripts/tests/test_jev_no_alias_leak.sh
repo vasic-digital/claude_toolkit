@@ -140,7 +140,7 @@ assert_eq "true" "$_n_reason" "status entry carries the honest detector reason"
 
 it "endpoint cache written with the ranked local endpoint on top"
 assert_file "$JEV_CACHE" "jev-endpoints.json written by the full sync too"
-assert_jq "$JEV_CACHE" '.endpoints[0].provider_id' "jev-local" "local gateway ranks first"
+assert_jq "$JEV_CACHE" '.endpoints[0].provider_id' "jev-typesafe" "TypeSafe (cloud) ranks first, local after (operator order 2026-12-01)"
 
 it "`claude-providers list` shows decision endpoints in their OWN read-only section"
 list_out="$(bash "$PROVIDERS_SH" list 2>/dev/null)"

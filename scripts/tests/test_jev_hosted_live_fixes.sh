@@ -169,7 +169,7 @@ gate() { # gate <json> [env...]  - hermetic against the caller's ambient JEV/key
   local hook="$1"; shift
   printf '%s' "$hook" | env -u JEV_API_KEY -u TYPESAFE_API_KEY -u JEV_KEY_VAR -u JEV_CA_FILE \
     -u CMA_JEV_ENDPOINT_ID -u JEV_GATE_FAIL -u JEV_GATE -u LLMCTL_API_KEY \
-    CMA_KEYS_FILE="$HOME/no-such-keys.sh" "$@" bash "$GATE"
+    JEV_CASCADE=off CMA_KEYS_FILE="$HOME/no-such-keys.sh" "$@" bash "$GATE"
 }
 HOOK='{"tool_name":"Bash","tool_input":{"command":"ls -la"}}'
 lastlog() { tail -n1 "$JEV_STATE_DIR/decisions.jsonl"; }

@@ -632,7 +632,9 @@ assert_eq no "$([ -e "$HOME/pwned" ] && echo yes || echo no)" "a hostile key_var
 # positive control: the shipped pin with its own key variable still gets its key
 printf '{"version":1,"generated_at":1,"ttl":300,"endpoints":[{"provider_id":"p","base_url":"https://api.typesafe.ai","key_var":"TYPESAFE_API_KEY","model":"m","priority":1}]}\n' > "$EPC"
 _setup --yes --agents claude
-assert_eq yes "$(grep -q "$DUMMYK" "$HOME/.claude-acct1/.mcp.json" && echo yes || echo no)" "control: a shipped-pin origin with its own key variable keeps its key"
+# review round 3: registrations carry base URLs only - the gate/MCP resolve key VALUES by variable name at call time
+assert_eq no "$(grep -q "$DUMMYK" "$HOME/.claude-acct1/.mcp.json" && echo yes || echo no)" "round 3: even a shipped-pin origin with its own key variable gets NO baked key value (resolved by name at call time)"
+assert_eq yes "$(grep -q 'https://api.typesafe.ai' "$HOME/.claude-acct1/.mcp.json" && echo yes || echo no)" "control: the entry is still written with the pinned https base"
 # the shipped pin with ANOTHER key variable must not
 printf '{"version":1,"generated_at":1,"ttl":300,"endpoints":[{"provider_id":"p","base_url":"https://api.typesafe.ai","key_var":"OPENROUTER_API_KEY","model":"m","priority":1}]}\n' > "$EPC"
 _setup --yes --agents claude
@@ -665,7 +667,8 @@ assert_eq no "$(grep -q "$DUMMYK" "$HOME/.claude-acct1/.mcp.json" && echo yes ||
 assert_eq yes "$(grep -q 'http://api.typesafe.ai' "$HOME/.claude-acct1/.mcp.json" && echo yes || echo no)" "control: the entry itself was written with the http base"
 printf '{"version":1,"generated_at":1,"ttl":300,"endpoints":[{"provider_id":"p","base_url":"https://api.typesafe.ai","key_var":"TYPESAFE_API_KEY","model":"m","priority":1}]}\n' > "$EPC"
 _setup --yes --agents claude
-assert_eq yes "$(grep -q "$DUMMYK" "$HOME/.claude-acct1/.mcp.json" && echo yes || echo no)" "control: the same host over https keeps its key"
+assert_eq no "$(grep -q "$DUMMYK" "$HOME/.claude-acct1/.mcp.json" && echo yes || echo no)" "round 3: the same host over https gets no baked key value either (resolved by name at call time)"
+assert_eq yes "$(grep -q 'https://api.typesafe.ai' "$HOME/.claude-acct1/.mcp.json" && echo yes || echo no)" "control: the entry is written with the https base"
 unset CMA_KEYS_FILE
 
 summary

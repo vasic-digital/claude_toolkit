@@ -289,6 +289,7 @@ assert_eq "|https://127.0.0.1:$TLS_PORT|" "$(envrun)" "missing CA path -> JEV_CA
 
 # ---------------------------------------------------------------- jev_mcp TLS
 it "M1: jev_mcp over TLS - untrusted CA refused, JEV_CA_FILE accepted"
+rm -f "$PDIR/jev-endpoints.json"   # M1 is the NO-matching-entry case (the H10b cache above names a missing CA: a matched entry's CA fails closed, F8)
 mcp() { env "$@" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import jev_mcp; print(jev_mcp._tool_jev_models({}))' "$SCRIPTS_DIR" 2>&1; }
 OUT="$(mcp JEV_BASE_URL="https://127.0.0.1:$TLS_PORT" JEV_API_KEY="$SECRET")"; rc=$?
 case "$OUT" in *"jev-tls-fixture"*) _fail "untrusted CA is refused" "models returned: $OUT" ;; *) _pass "untrusted CA refused (no models returned)" ;; esac
