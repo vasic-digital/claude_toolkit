@@ -170,6 +170,11 @@ def fake_open(req, timeout, ca_file=None):
 m._open = fake_open
 sc = os.environ["SCEN"]
 CAN = "Qx7mcpCanary"
+TOOLSHAPE = 'tool=Bash input={"command":"curl -u alice:%sPW http://x"} note=%sNOTE' % (CAN, CAN)
+if os.environ.get("FORCE_SKEL_BOOM"):   # drive the skeleton-build EXCEPTION path deterministically (no test-only switch in the code)
+    def _boom(*_a, **_k):
+        raise RuntimeError("skeleton_unavailable: forced by the test")
+    m._skeleton = _boom
 out = {}
 try:
     if sc == "ask":
@@ -182,6 +187,9 @@ try:
         out["result"] = m._post_systemone("secret %sSTATE" % CAN, {"ask": {"type": "noul", "instructions": "q %sQ" % CAN, "criteria": {"true": "yes"}}}, base="https://api.typesafe.ai", key="k")
     elif sc == "direct_raw":  # the transport itself refuses a raw state for a non-local base
         out["result"] = m._post_systemone_one("secret %sSTATE" % CAN, {}, None, "https://api.typesafe.ai", "k")
+    elif sc == "ask_toolshape":  # the REAL jev_ask state shape is tool=-prefixed, so the transport's startswith("tool=") bar
+        # does NOT catch a raw one: only the skeleton builder stands between this state and a hosted origin.
+        out["result"] = m._tool_jev_ask({"state": TOOLSHAPE, "question": "may I run %sQUESTION?" % CAN, "options": ["allow-%sOPT" % CAN, "deny"]})
 except Exception as exc:
     out["err"] = str(exc)
 out["bodies"] = bodies
@@ -223,6 +231,54 @@ it "T2: the transport itself refuses a raw (non-skeleton) state for a non-local 
 R=$(mcp_drive "$SCRIPTS_DIR" direct_raw JEV_BASE_URL="$LOCAL")
 assert_eq 0 "$(jq -r '.bodies | length' <<<"$R")" "nothing was sent"
 case "$(jq -r '.err // ""' <<<"$R")" in skeleton_unavailable*) _pass "refused with skeleton_unavailable" ;; *) _fail "refused with skeleton_unavailable" "$(jq -r '.err // ""' <<<"$R")" ;; esac
+
+it "T2: a tool=-shaped RAW state (the REAL jev_ask state shape) is skeletonised for a HOSTED endpoint; a LOCAL endpoint gets it raw"
+# Review finding (J-09b, test-instrumentation minor): the transport's only bar is startswith("tool=") and the real state shape ALREADY
+# starts with tool=, so a raw state is not caught there - only the skeleton builder stands between it and a hosted origin. This case
+# exercises that real shape instead of a "secret ..." string the transport would refuse on its own.
+R=$(mcp_drive "$SCRIPTS_DIR" ask_toolshape JEV_BASE_URL="$HOSTED")
+assert_eq 1 "$(jq -r '.bodies | length' <<<"$R")" "one request reached the hosted endpoint (instrument sees it)"
+assert_eq 0 "$(jq -r '.bodies[0].body | tostring' <<<"$R" | grep -c "$CAN")" "no canary anywhere in the hosted body of a tool=-shaped raw state"
+case "$(jq -r '.bodies[0].body.state' <<<"$R")" in tool=jev_ask*) _pass "the hosted state is the skeleton, in the gate's own tool= form" ;; *) _fail "the hosted state is the skeleton, in the gate's own tool= form" "$(jq -r '.bodies[0].body.state' <<<"$R")" ;; esac
+RL=$(mcp_drive "$SCRIPTS_DIR" ask_toolshape JEV_BASE_URL="$LOCAL")
+assert_eq 1 "$(jq -r '.bodies[0].body.state | contains("Qx7mcpCanaryPW")' <<<"$RL" | grep -c true)" "control needle: the local endpoint still receives the raw tool=-shaped state"
+
+it "T2: the skeleton-build EXCEPTION path FAILS CLOSED for a tool=-shaped state (nothing reaches the hosted origin); the local endpoint is still served"
+R=$(mcp_drive "$SCRIPTS_DIR" ask_toolshape JEV_BASE_URL="$HOSTED" FORCE_SKEL_BOOM=1)
+assert_eq 0 "$(jq -r '.bodies | length' <<<"$R")" "no request reached the hosted endpoint when the skeleton cannot be built"
+case "$(jq -r '.err // ""' <<<"$R")" in skeleton_unavailable*) _pass "hosted call refused with skeleton_unavailable (fail closed, never raw)" ;; *) _fail "hosted call refused with skeleton_unavailable (fail closed, never raw)" "$(jq -r '.err // ""' <<<"$R")" ;; esac
+RL=$(mcp_drive "$SCRIPTS_DIR" ask_toolshape JEV_BASE_URL="$LOCAL" FORCE_SKEL_BOOM=1)
+assert_eq 1 "$(jq -r '.bodies | length' <<<"$RL")" "the local endpoint is still served when the skeleton cannot be built"
+assert_eq 1 "$(jq -r '.bodies[0].body.state | contains("Qx7mcpCanaryPW")' <<<"$RL" | grep -c true)" "control needle: the local raw payload is intact"
+
+it "T2 paired mutants (the tests above must be able to FAIL): swallowing the skeleton-build failure LEAKS a tool=-shaped raw state; removing the transport bar lets a raw state through"
+# Exact-string mutants applied to a private COPY of the server (the working tree is never touched); a stale anchor is a hard error.
+mut_copy() { # <dest> -> a runnable copy of jev_mcp.py (no jev-gate.sh needed: the skeleton build is forced to raise)
+  mkdir -p "$1/providers"; cp "$SCRIPTS_DIR/jev_mcp.py" "$SCRIPTS_DIR/http_noredirect.py" "$1/"
+  cp "$SCRIPTS_DIR/providers/jev.json" "$1/providers/jev.json"
+}
+mut_apply() { # <file> <old> <new>  (exactly one occurrence, else exit 3 - never a silent no-op)
+  python3 - "$1" "$2" "$3" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1]); s = p.read_text(encoding="utf-8"); old, new = sys.argv[2], sys.argv[3]
+if s.count(old) != 1:
+    sys.stderr.write("stale anchor: %d occurrences\n" % s.count(old)); raise SystemExit(3)
+p.write_text(s.replace(old, new), encoding="utf-8")
+PY
+}
+CTL="$HOME/mutctl"; mut_copy "$CTL"                                        # control: the unmutated copy refuses
+assert_eq 0 "$(mcp_drive "$CTL" ask_toolshape JEV_BASE_URL="$HOSTED" FORCE_SKEL_BOOM=1 | jq -r '.bodies | length')" "CONTROL: the unmutated copy sends nothing when the skeleton cannot be built"
+MI="$HOME/mut1"; mut_copy "$MI"                                            # mutant (i): swallow the build failure, keep the startswith bar
+mut_apply "$MI/jev_mcp.py" '        state, questions, unmap = (hosted or _hosted_default(state, questions))()' '        try:
+            state, questions, unmap = (hosted or _hosted_default(state, questions))()
+        except RuntimeError:
+            pass' || _fail "mutant (i) anchor not found (stale test)"
+RM=$(mcp_drive "$MI" ask_toolshape JEV_BASE_URL="$HOSTED" FORCE_SKEL_BOOM=1)
+assert_eq 1 "$(jq -r '.bodies | length' <<<"$RM")" "mutant (i) IS killed: the swallowed failure now sends a request the suite's refusal assertion would FAIL on"
+assert_eq 1 "$(jq -r '.bodies[0].body | tostring' <<<"$RM" | grep -c "$CAN")" "mutant (i) IS killed: the tool=-shaped RAW state (canary included) reaches the hosted origin"
+MJ="$HOME/mut2"; mut_copy "$MJ"                                            # mutant (ii): drop the transport's skeleton bar
+mut_apply "$MJ/jev_mcp.py" 'if not _host_is_local(base) and not str(state).startswith("tool="):' 'if False:' || _fail "mutant (ii) anchor not found (stale test)"
+assert_eq 1 "$(mcp_drive "$MJ" direct_raw JEV_BASE_URL="$LOCAL" | jq -r '.bodies | length')" "mutant (ii) IS killed: without the transport bar a raw non-tool= state is sent (the direct-raw assertion would FAIL)"
 
 it "T2: MCP skeleton == gate skeleton for the same object (one redaction, two callers)"
 R=$(mcp_drive "$SCRIPTS_DIR" ask JEV_BASE_URL="$HOSTED")
