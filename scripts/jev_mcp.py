@@ -1002,6 +1002,19 @@ def _tool_jev_recommend_tier(args):
             "probabilities": a.get("probabilities", {})}
 
 
+def _model_ids(data):
+    """Model ids from a /v1/models body: OpenAI shape {"data":[{"id":..}]} or the TypeSafe shape
+    {"models":[{"name":..}]} (measured 2026-12-09); anything else yields [] (never raises)."""
+    if not isinstance(data, dict):
+        return []
+    for key in ("data", "models"):
+        items = data.get(key)
+        if isinstance(items, list):
+            ids = [m.get("id") or m.get("name") for m in items if isinstance(m, dict)]
+            return [i for i in ids if i]
+    return []
+
+
 def _tool_jev_models(_args):
     base = _endpoint()
     if not base:
@@ -1012,7 +1025,7 @@ def _tool_jev_models(_args):
     with _open(req, timeout, _primary_ca()) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return {"endpoint": base,
-            "models": [m.get("id") for m in data.get("data", [])]}
+            "models": _model_ids(data)}
 
 
 def _tool_jev_stats_summary(_args):
