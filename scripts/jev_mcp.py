@@ -79,7 +79,7 @@ TOOLS = [
     },
     {
         "name": "jev_models",
-        "description": "List decision models served by the active Jev endpoint.",
+        "description": "List decision models served by the active Jev endpoint (OpenAI data[] or TypeSafe models[] shape; an unrecognised body is an error, never an empty list).",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -1002,17 +1002,54 @@ def _tool_jev_recommend_tier(args):
             "probabilities": a.get("probabilities", {})}
 
 
+# /v1/models result bounds (B-5, review r1). COMPUTED, never host-tuned: an MCP tool result is read into the client's context,
+# so the ids it carries are bounded by a fixed text budget. One id costs at most _MAX_ID_LEN characters plus 4 of JSON
+# framing (two quotes, a comma, a space), so the cap is _MODELS_RESULT_BUDGET // (_MAX_ID_LEN + 4) = 252 ids. The body read
+# is bounded separately so a hostile or broken endpoint cannot make the server buffer an unbounded response.
+_MODELS_RESULT_BUDGET = 65536
+_MAX_ID_LEN = 256
+_MAX_MODEL_IDS = _MODELS_RESULT_BUDGET // (_MAX_ID_LEN + 4)
+_MAX_MODELS_BODY = 8 << 20
+_MODEL_LIST_KEYS = ("data", "models")
+_SAFE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,31}$")
+
+
+def _key_names(obj):
+    """Top-level key NAMES of an unrecognised body, for the error text: never a value. A name that is long or carries
+    characters outside [A-Za-z0-9_.-] is shown only by its length (a token-like key must not leak); at most 20 names."""
+    names = sorted(obj) if isinstance(obj, dict) else []
+    shown = [k if _SAFE_KEY_RE.match(k) else "<key len=%d>" % len(k) for k in names[:20]]
+    if len(names) > 20:
+        shown.append("+%d more" % (len(names) - 20))
+    return shown
+
+
 def _model_ids(data):
-    """Model ids from a /v1/models body: OpenAI shape {"data":[{"id":..}]} or the TypeSafe shape
-    {"models":[{"name":..}]} (measured 2026-12-09); anything else yields [] (never raises)."""
+    """Parse a /v1/models body. Recognised: OpenAI {"data":[{"id":..}]} and TypeSafe {"models":[{"name":..}]} (live shape:
+    scripts/tests/live/jev_models_live_shape.sh). Returns {"models", "shape", "ignored_keys", "total", "dropped",
+    "truncated"}. The first NON-EMPTY recognised list wins (an empty "data" never shadows a non-empty "models"); when every
+    recognised list is empty the result is a genuine empty listing. An item counts only when it is an object whose "id"
+    (else "name") is a non-blank string of at most _MAX_ID_LEN characters; every other item is dropped and counted.
+    Anything else is an UNRECOGNISED shape and raises ValueError naming the top-level key names only - never a silent []
+    (§11.4.201(6): "no models" and "could not read the listing" must not look the same)."""
     if not isinstance(data, dict):
-        return []
+        raise ValueError("unrecognised /v1/models response shape: top-level JSON %s, expected an object with a 'data' or "
+                         "'models' list" % type(data).__name__)
+    lists = []
     for key in ("data", "models"):
         items = data.get(key)
         if isinstance(items, list):
-            ids = [m.get("id") or m.get("name") for m in items if isinstance(m, dict)]
-            return [i for i in ids if i]
-    return []
+            lists.append((key, items))
+    if not lists:
+        raise ValueError("unrecognised /v1/models response shape: no 'data' or 'models' list; top-level keys %s"
+                         % json.dumps(_key_names(data)))
+    chosen = next(((k, v) for (k, v) in lists if v), lists[0])
+    key, items = chosen
+    ignored = [k for (k, v) in lists if k != key and v]
+    ids = [m.get("id") or m.get("name") for m in items if isinstance(m, dict)]
+    kept = [i for i in ids if isinstance(i, str) and i.strip() and len(i) <= _MAX_ID_LEN]
+    return {"models": kept[:_MAX_MODEL_IDS], "shape": key, "ignored_keys": ignored, "total": len(items),
+            "dropped": len(items) - len(kept), "truncated": max(0, len(kept) - _MAX_MODEL_IDS)}
 
 
 def _tool_jev_models(_args):
@@ -1023,9 +1060,11 @@ def _tool_jev_models(_args):
     req = urllib.request.Request(base + "/v1/models", headers={"Authorization": "Bearer " + key} if key else {})
     timeout = float(os.environ.get("JEV_MCP_TIMEOUT", "4"))
     with _open(req, timeout, _primary_ca()) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return {"endpoint": base,
-            "models": _model_ids(data)}
+        raw = resp.read(_MAX_MODELS_BODY + 1)
+    if len(raw) > _MAX_MODELS_BODY:
+        raise RuntimeError("/v1/models response too large (more than %d bytes); not parsed" % _MAX_MODELS_BODY)
+    data = json.loads(raw.decode("utf-8"))
+    return dict({"endpoint": base}, **_model_ids(data))
 
 
 def _tool_jev_stats_summary(_args):
