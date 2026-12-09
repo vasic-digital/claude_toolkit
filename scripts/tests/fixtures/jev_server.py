@@ -2,6 +2,12 @@
 """jev_server.py — canonical stdlib-only fake System-One (Jev) decision
 endpoint for tests (detector-side and gate/MCP-side suites both drive it).
 
+Evidence class (§11.4.289(C)(2) and (I)): this is a FIXTURE SERVER. Every run
+against it is gate-logic / unit class: it proves a client decides correctly on
+a declared input, never that a real decision endpoint serves that input. The
+live shape of the real hosted endpoint is recorded separately by
+scripts/tests/live/jev_models_live_shape.sh.
+
 Wire format: the VERIFIED systemone dialect (research/jev-ecosystem.md §1.2):
   - request  {model, state, questions} where questions is a MAP of
     name -> {type, instructions, criteria}; question names are never sent
@@ -17,7 +23,9 @@ Wire format: the VERIFIED systemone dialect (research/jev-ecosystem.md §1.2):
 
 Endpoints:
   GET  /healthz        -> 200 {"status":"ok"}
-  GET  /v1/models      -> 200 {"object":"list","data":[{"id":<model>,"object":"model"}]}
+  GET  /v1/models      -> 200 {"object":"list","data":[{"id":<model>,"object":"model"}]}   (default, OpenAI shape)
+                          or {"models":[{"name":<model>}]}   with CMA_JEV_FIXTURE_MODELS_SHAPE=typesafe
+                          (the shape api.typesafe.ai serves; see the live-shape record named above)
   POST /v1/systemone   -> 200 {"model": <echo>, "answers": {name: answer}}
   anything else        -> 404
 
@@ -39,6 +47,9 @@ Scripting (deterministic; no randomness anywhere):
       systemone responses (default jev-fixture-1).
   CMA_JEV_FIXTURE_MODELS     comma-separated "id" or "id:status" entries listed
       by /v1/models in that order (default: just CMA_JEV_FIXTURE_MODEL).
+  CMA_JEV_FIXTURE_MODELS_SHAPE  "openai" (default) or "typesafe": the body
+      shape of GET /v1/models. Any other value -> "openai" (unchanged
+      historical behaviour for every existing suite).
 
 Usage:
   jev_server.py PORT [PORT_FILE]
@@ -180,7 +191,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/healthz":
             self._send(200, {"status": "ok"})
         elif path == "/v1/models":
-            self._send(200, {"object": "list", "data": _models()})
+            if os.environ.get("CMA_JEV_FIXTURE_MODELS_SHAPE", "") == "typesafe":
+                self._send(200, {"models": [{"name": m["id"]} for m in _models()]})
+            else:
+                self._send(200, {"object": "list", "data": _models()})
         else:
             self._send(404, {"error": "not found"})
 

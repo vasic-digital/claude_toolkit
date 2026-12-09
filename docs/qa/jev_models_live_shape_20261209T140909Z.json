@@ -1,0 +1,52 @@
+{
+  "command": "scripts/tests/live/jev_models_live_shape.sh",
+  "endpoint": "https://api.typesafe.ai",
+  "evidence_class": "LIVE (§11.4.289(D))",
+  "key_variable": "TYPESAFE_API_KEY",
+  "observed": {
+    "body_bytes": 351,
+    "body_top_level_keys": [
+      "models"
+    ],
+    "body_top_level_type": "dict",
+    "content_type": "application/json",
+    "http_status": 200,
+    "peer": "2606:4700::6812:192e:443",
+    "request_id_headers": {
+      "cf-ray": "a67496027e9fdb0f-FRA"
+    },
+    "response_header_names": [
+      "alt-svc",
+      "cf-cache-status",
+      "cf-ray",
+      "connection",
+      "content-length",
+      "content-type",
+      "date",
+      "server",
+      "set-cookie",
+      "x-typesafe-request-id"
+    ],
+    "tls_peer_cert_sha256": "09d2c9a3005a60435534e544f10240660254947c66634fe98d71e35d422ba8f7",
+    "tls_peer_subject_cn": [
+      "typesafe.ai"
+    ],
+    "tls_version": "TLSv1.3"
+  },
+  "schema": "jev_models_live_shape/1",
+  "time_utc": "2026-12-09T14:09:09Z",
+  "tool": "jev_mcp._tool_jev_models",
+  "tool_result": {
+    "dropped": 0,
+    "endpoint": "https://api.typesafe.ai",
+    "ignored_keys": [],
+    "models": [
+      "jev-latest",
+      "jev-preview"
+    ],
+    "shape": "models",
+    "total": 2,
+    "truncated": 0
+  },
+  "verdict": "LIVE-RECORDED"
+}

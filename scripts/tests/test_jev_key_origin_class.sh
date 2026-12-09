@@ -216,7 +216,7 @@ seen = []
 class R:
     def __enter__(s): return s
     def __exit__(s, *a): return False
-    def read(s): return b"{\"data\":[]}"
+    def read(s, *a): return b"{\"data\":[]}"
 def fake_open(req, timeout, ca_file=None):
     seen.append(req.headers.get("Authorization", ""))
     return R()
